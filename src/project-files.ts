@@ -1,4 +1,14 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ProjectConfig } from './types.ts';
 
@@ -140,7 +150,7 @@ export function collectFiles(
     let opened: ReturnType<typeof fstatSync> | null = null;
     let openError: unknown = null;
     try {
-      descriptor = openSync(path, 'r');
+      descriptor = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
       opened = fstatSync(descriptor);
     } catch (error) {
       openError = error;
@@ -210,7 +220,7 @@ export function collectFiles(
       return;
     }
     if (descriptor !== null) closeSync(descriptor);
-    if (opened !== null && !opened.isDirectory()) return;
+    if (opened !== null && !opened.isFile() && !opened.isDirectory()) return;
 
     if (visited.has(actual)) return;
     visited.add(actual);

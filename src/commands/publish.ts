@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { parseDocument } from 'yaml';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command, CommandContext } from '@triflarejs/libconsole';
@@ -9,7 +10,7 @@ import { compileExtension } from '../compile.ts';
 import { readCredentials } from '../credentials.ts';
 import { BUMP_KINDS, bumpVersion, manifestFromProject, writeConfigVersion } from '../manifest.ts';
 import { issue, issueFromError, reportIssues } from '../issues.ts';
-import { readProjectConfigText } from '../project.ts';
+import { parseProjectConfig, readProjectConfigText } from '../project.ts';
 import { collectFiles, projectRoot, publishTargets, readPackSettings, type PackedFile } from '../project-files.ts';
 import { remoteContext, type RemoteContext } from '../remote.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
@@ -292,6 +293,28 @@ export function publishCommand(product: ExtendProduct): Command {
       const files = afterResult.files;
 
       const validatedConfig = project.config;
+      const configName = relative(root, configPath).split(sep).join('/');
+      const archivedConfig = files.get(configName);
+      let archivedSnapshotMatches = false;
+      if (archivedConfig) {
+        try {
+          archivedSnapshotMatches = isDeepStrictEqual(
+            parseProjectConfig(archivedConfig.data.toString('utf8')),
+            validatedConfig,
+          );
+        } catch {
+          archivedSnapshotMatches = false;
+        }
+      }
+      if (!archivedSnapshotMatches) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_PUBLISH_CHANGED',
+          message:
+            'Your config file changed while we were checking the project, so nothing was uploaded. Run publish again.',
+        });
+        return 1;
+      }
       let nextVersion: string | null = null;
       if (ctx.flags.bump) {
         const next =
@@ -335,7 +358,7 @@ export function publishCommand(product: ExtendProduct): Command {
         ctx.diagnostic({
           severity: 'error',
           code: 'E_PUBLISH_SIZE',
-          message: `Your project is ${kib(tarball.length)} compressed, and the registry takes at most ${kib(limit)}. ${files.size} files went in; use "pack.include" to narrow what is carried.`,
+          message: `Your project is ${kib(tarball.length)} compressed, and the registry takes at most ${kib(limit)}. ${files.size} files went in. Publish includes src by default; remove files you don't want to upload and try again.`,
         });
         return 1;
       }
@@ -343,6 +366,10 @@ export function publishCommand(product: ExtendProduct): Command {
       if (ctx.flags['dry-run']) {
         const prefix = ctx.flags.namespace ?? storedNamespace(product);
         const bumpNote = bumpedFrom ? ` (bumped from ${bumpedFrom})` : '';
+        const fileNames = [...files.keys()].sort();
+        ctx.log.info(`Files to publish (${fileNames.length}):\n${fileNames.map((name) => `  ${name}`).join('\n')}`, {
+          meta: { files: fileNames },
+        });
         ctx.log.ok(
           `Ready to publish ${prefix ? `@${prefix}/` : ''}${manifest.id}@${manifest.version}${bumpNote}: ${files.size} files, ${kib(tarball.length)}.`,
           {

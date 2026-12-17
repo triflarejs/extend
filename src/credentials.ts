@@ -28,11 +28,29 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
 }
 
-function parseLockOwner(content: string): { pid: number } | null {
-  const match = /^(\d+):/.exec(content.trim());
-  if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) && pid > 0 ? { pid } : null;
+function readProcessStart(pid: number | 'self'): string | null {
+  try {
+    const text = readFileSync(pid === 'self' ? '/proc/self/stat' : `/proc/${pid}/stat`, 'utf8');
+    const close = text.lastIndexOf(')');
+    if (close === -1) return null;
+    const start = text.slice(close + 1).trim().split(/\s+/)[19];
+    return start !== undefined && /^\d+$/.test(start) ? start : null;
+  } catch {
+    return null;
+  }
+}
+
+const PROCESS_INSTANCE_ID = readProcessStart('self') ?? randomUUID();
+
+function parseLockOwner(content: string): { pid: number; instanceId: string | null } | null {
+  const parts = content.trim().split(':');
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (!/^\d+$/.test(parts[0] ?? '')) return null;
+  const pid = Number(parts[0]);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  if (parts.length === 2) return { pid, instanceId: null };
+  if (!parts[1] || !parts[2]) return null;
+  return { pid, instanceId: parts[1] };
 }
 
 function processIsAlive(pid: number): boolean {
@@ -46,8 +64,13 @@ function processIsAlive(pid: number): boolean {
 
 function isStaleLock(content: string, mtimeMs: number): boolean {
   const owner = parseLockOwner(content);
-  if (owner) return !processIsAlive(owner.pid);
-  return Date.now() - mtimeMs > STALE_LOCK_MS;
+  if (!owner) return Date.now() - mtimeMs > STALE_LOCK_MS;
+  if (!processIsAlive(owner.pid)) return true;
+  if (owner.instanceId === null) return false;
+  if (owner.pid === process.pid) return owner.instanceId !== PROCESS_INSTANCE_ID;
+  const start = readProcessStart(owner.pid);
+  if (start !== null) return start !== owner.instanceId;
+  return false;
 }
 
 function restoreClaimedLock(source: string, lockPath: string): void {
@@ -162,7 +185,7 @@ export function withCredentialsLock<T>(product: ExtendProduct, action: () => T):
   const path = credentialsPath(product);
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const owner = `${process.pid}:${randomUUID()}`;
+  const owner = `${process.pid}:${PROCESS_INSTANCE_ID}:${randomUUID()}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let contention: unknown = null;
   for (;;) {

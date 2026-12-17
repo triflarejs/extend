@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { EXTENSION_ID_PATTERN } from './validate.ts';
 import type { Manifest, ProjectConfig } from './types.ts';
@@ -52,15 +52,16 @@ export function bumpVersion(version: string, kind: BumpKind): string | null {
 }
 
 export function writeConfigVersion(configPath: string, next: string): void {
-  const text = readFileSync(configPath, 'utf8');
+  const targetPath = realpathSync(configPath);
+  const text = readFileSync(targetPath, 'utf8');
   const document = parseDocument(text);
   document.set('version', next);
-  const mode = statSync(configPath).mode & 0o777;
-  const tempPath = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
+  const mode = statSync(targetPath).mode & 0o777;
+  const tempPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tempPath, document.toString(), { encoding: 'utf8', mode });
     chmodSync(tempPath, mode);
-    renameSync(tempPath, configPath);
+    renameSync(tempPath, targetPath);
   } catch (error) {
     rmSync(tempPath, { force: true });
     throw error;

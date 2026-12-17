@@ -49,7 +49,7 @@ export function resolveApiUrl(
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`"${trimmed}" isn't a valid marketplace URL.`);
+    throw new Error("We couldn't use that endpoint because it isn't a valid marketplace URL.");
   }
   if (parsed.username !== '' || parsed.password !== '') {
     throw new Error('The marketplace URL must not include a username or password.');

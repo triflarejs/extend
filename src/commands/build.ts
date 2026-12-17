@@ -15,6 +15,7 @@ import type { BuildProductResult, ExtendProduct, Issue, ProjectConfig } from '..
 export interface BuildCallbacks {
   onStart?: (config: ProjectConfig) => void;
   onHook?: (phase: 'before' | 'after', command: string) => void;
+  onHookEnd?: (phase: 'before' | 'after', command: string) => void;
   json?: boolean;
 }
 
@@ -66,7 +67,12 @@ export async function buildProduct(
 
   for (const [index, command] of hooks.before.entries()) {
     callbacks.onHook?.('before', command);
-    const failure = await runBuildHook('before', command, { root, json: callbacks.json === true });
+    let failure: string | null;
+    try {
+      failure = await runBuildHook('before', command, { root, json: callbacks.json === true });
+    } finally {
+      callbacks.onHookEnd?.('before', command);
+    }
     if (failure) {
       const item = configIssue(locator, failure, ['build', 'before', index]);
       return { ok: false, errors: [item.message], warnings: [], errorIssues: [item], warningIssues: [], project: null };
@@ -118,11 +124,16 @@ export async function buildProduct(
 
   for (const [index, command] of hooks.after.entries()) {
     callbacks.onHook?.('after', command);
-    const failure = await runBuildHook('after', command, {
-      root: projectRoot,
-      output,
-      json: callbacks.json === true,
-    });
+    let failure: string | null;
+    try {
+      failure = await runBuildHook('after', command, {
+        root: projectRoot,
+        output,
+        json: callbacks.json === true,
+      });
+    } finally {
+      callbacks.onHookEnd?.('after', command);
+    }
     if (failure) {
       const item = configIssue(locator, failure, ['build', 'after', index]);
       return {
@@ -181,11 +192,23 @@ export function buildCommand(product: ExtendProduct): Command {
       const started = Date.now();
       const spinner = ctx.spinner({ text: 'Building your extension...' });
       spinner.start();
+      const notifyHook = (active: boolean): void => {
+        if (process.env.EXTEND_DEV_HOOK_IPC !== '1' || !process.connected) return;
+        try {
+          process.send?.({ type: 'extend-build-hook', active });
+        } catch {
+          // The dev parent may already be gone.
+        }
+      };
       const result = await buildProduct(product, configPath, outOverride, {
         json: ctx.mode === 'json',
         onStart: (config) =>
           spinner.text(`Getting ${config.extension?.name ?? config.name ?? 'your extension'} ready...`),
-        onHook: (phase, command) => spinner.text(`Running the ${phase} build hook: ${command}`),
+        onHook: (phase, command) => {
+          spinner.text(`Running the ${phase} build hook: ${command}`);
+          notifyHook(true);
+        },
+        onHookEnd: () => notifyHook(false),
       });
       if (!result.ok) {
         spinner.fail('Build failed.');

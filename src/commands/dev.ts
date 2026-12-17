@@ -60,10 +60,12 @@ function buildInChildProcess(
   configPath: string,
   output: string,
   onChild?: (child: ChildProcess) => void,
+  onHookState?: (active: boolean) => void,
 ): Promise<{ ok: boolean; stderr: string }> {
   return new Promise((finish) => {
     const child = spawn(process.execPath, [cliPath, 'build', '--config', configPath, '--out', output], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: { ...process.env, EXTEND_DEV_HOOK_IPC: '1' },
     });
     onChild?.(child);
     let stderr = '';
@@ -71,6 +73,12 @@ function buildInChildProcess(
       stderr += chunk.toString();
     });
     child.stdout?.on('data', () => {});
+    child.on('message', (message: unknown) => {
+      const value = message as { type?: unknown; active?: unknown } | null;
+      if (value && value.type === 'extend-build-hook' && typeof value.active === 'boolean') {
+        onHookState?.(value.active);
+      }
+    });
     child.on('error', (err) => finish({ ok: false, stderr: err.message }));
     child.on('close', (code) => finish({ ok: code === 0, stderr }));
   });
@@ -246,7 +254,21 @@ export function devCommand(product: ExtendProduct): Command {
       let shuttingDown = false;
       let activeChild: ChildProcess | null = null;
       let activeRebuild: Promise<void> | null = null;
-      const queuedFileDigests = new Map<string, string>();
+      let activeHooks = 0;
+      let hookSettlementUntil = 0;
+      const hookActive = (): boolean => activeHooks > 0 || Date.now() <= hookSettlementUntil;
+      const beginHook = (): void => {
+        activeHooks += 1;
+      };
+      const endHook = (): void => {
+        activeHooks = Math.max(0, activeHooks - 1);
+        if (activeHooks === 0) hookSettlementUntil = Date.now() + DEBOUNCE_MS;
+      };
+      const resetHooks = (): void => {
+        activeHooks = 0;
+        hookSettlementUntil = 0;
+      };
+      const queuedFileDigests = new Map<string, { digest: string; fromHook: boolean }>();
       const queuedNonFilePaths = new Set<string>();
       const timerPaths = new Set<string>();
       const hasQueuedChanges = (): boolean => queuedFileDigests.size > 0 || queuedNonFilePaths.size > 0;
@@ -266,18 +288,20 @@ export function devCommand(product: ExtendProduct): Command {
         }
         return false;
       };
-      const settlesQueuedFile = (path: string, observed: string): boolean => {
+      const settlesQueuedFile = (path: string, observed: string, fromHook: boolean): boolean => {
         const current = fileDigest(path);
-        if (current !== observed) return true;
-        return digests?.get(path) !== observed;
+        if (current === observed) return (digests?.get(path) ?? null) !== observed;
+        const original = digests?.get(path) ?? null;
+        if (fromHook && current === original) return false;
+        return true;
       };
       const takeQueuedChange = (): string | undefined => {
         const fileCandidates = [...queuedFileDigests.entries()];
         const nonFileCandidates = [...queuedNonFilePaths];
         queuedFileDigests.clear();
         queuedNonFilePaths.clear();
-        for (const [path, observed] of fileCandidates) {
-          if (settlesQueuedFile(path, observed)) return path;
+        for (const [path, entry] of fileCandidates) {
+          if (settlesQueuedFile(path, entry.digest, entry.fromHook)) return path;
         }
         for (const path of nonFileCandidates) {
           if (settlesAsChange(path)) return path;
@@ -288,10 +312,19 @@ export function devCommand(product: ExtendProduct): Command {
       const compileInProcess = async (): Promise<boolean> => {
         const before = snapshotDigests(root, skipDirectory, skipFile);
         digests = before;
-        const result = await buildProduct(product, configPath, out, {
-          json: ctx.mode === 'json',
-          onHook: (phase, command) => ctx.log.step(`Running the ${phase} build hook: ${command}`),
-        });
+        let result;
+        try {
+          result = await buildProduct(product, configPath, out, {
+            json: ctx.mode === 'json',
+            onHook: (phase, command) => {
+              beginHook();
+              ctx.log.step(`Running the ${phase} build hook: ${command}`);
+            },
+            onHookEnd: () => endHook(),
+          });
+        } finally {
+          resetHooks();
+        }
         if (!result.ok || !result.output) {
           ctx.log.error("We found a few things to fix. Here's what we noticed:");
           reportIssues(ctx, 'error', 'E_DEV_BUILD', result.errorIssues);
@@ -320,12 +353,21 @@ export function devCommand(product: ExtendProduct): Command {
         const result = await (async () => {
           let child: ChildProcess | null = null;
           try {
-            return await buildInChildProcess(configPath, outputPath, (spawned) => {
-              child = spawned;
-              activeChild = spawned;
-            });
+            return await buildInChildProcess(
+              configPath,
+              outputPath,
+              (spawned) => {
+                child = spawned;
+                activeChild = spawned;
+              },
+              (active) => {
+                if (active) beginHook();
+                else endHook();
+              },
+            );
           } finally {
             if (activeChild === child) activeChild = null;
+            resetHooks();
           }
         })();
         if (!result.ok) {
@@ -381,7 +423,7 @@ export function devCommand(product: ExtendProduct): Command {
             queuedNonFilePaths.add(path);
             pending ??= relative(process.cwd(), path);
           } else if (digests?.get(path) !== digest) {
-            queuedFileDigests.set(path, digest);
+            queuedFileDigests.set(path, { digest, fromHook: hookActive() });
             pending ??= relative(process.cwd(), path);
           }
           return;

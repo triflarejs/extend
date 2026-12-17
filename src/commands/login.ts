@@ -2,7 +2,7 @@ import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, isValidToken, resolveApiUrl, savedCredentials, MarketplaceError } from '../api.ts';
 import { isValidNamespace } from '../remote.ts';
-import { recordPendingRevocation, writeCredentials } from '../credentials.ts';
+import { recordPendingRevocation, updatePendingRevocations, writeCredentials } from '../credentials.ts';
 import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
@@ -31,6 +31,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function forgetPendingRevocation(product: ExtendProduct, apiUrl: string, token: string): void {
+  try {
+    updatePendingRevocations(product, (current) =>
+      current.filter((entry) => entry.apiUrl !== apiUrl || entry.token !== token),
+    );
+  } catch {
+    // A leftover record is harmless; logout retries it and clears it.
+  }
+}
+
 export function loginCommand(product: ExtendProduct): Command {
   return defineCommand({
     name: 'login',
@@ -46,8 +56,9 @@ export function loginCommand(product: ExtendProduct): Command {
         return 1;
       }
       let apiUrl: string;
+      const previousCredentials = savedCredentials(product);
       try {
-        apiUrl = resolveApiUrl(product, ctx.flags.api, savedCredentials(product), ctx.flags.token);
+        apiUrl = resolveApiUrl(product, ctx.flags.api, previousCredentials, ctx.flags.token);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_LOGIN_URL', message: errorMessage(error) });
         return 1;
@@ -117,8 +128,21 @@ export function loginCommand(product: ExtendProduct): Command {
             });
             return 1;
           }
+          const displaced =
+            previousCredentials &&
+            previousCredentials.token !== token &&
+            typeof previousCredentials.token === 'string' &&
+            isValidToken(previousCredentials.token)
+              ? {
+                  apiUrl: previousCredentials.apiUrl ?? apiUrl,
+                  token: previousCredentials.token,
+                  kind: previousCredentials.kind === 'token' ? ('token' as const) : ('session' as const),
+                }
+              : null;
           let path: string;
           try {
+            if (displaced) recordPendingRevocation(product, displaced);
+            recordPendingRevocation(product, { apiUrl, token, kind: 'session' });
             path = writeCredentials(product, {
               apiUrl,
               token,
@@ -131,9 +155,11 @@ export function loginCommand(product: ExtendProduct): Command {
             let cleanup: string;
             try {
               await apiRequest(apiUrl, '/sessions/current', { method: 'DELETE', token });
+              forgetPendingRevocation(product, apiUrl, token);
               cleanup = 'The new sign-in was ended on the server.';
             } catch (revokeError) {
               if (revokeError instanceof MarketplaceError && revokeError.status === 401) {
+                forgetPendingRevocation(product, apiUrl, token);
                 cleanup = 'The new sign-in was already ended on the server.';
               } else {
                 try {
@@ -152,6 +178,7 @@ export function loginCommand(product: ExtendProduct): Command {
             });
             return 1;
           }
+          forgetPendingRevocation(product, apiUrl, token);
           ctx.log.ok(`Signed in as @${namespace} (${product.name}).`);
           ctx.log.info(`Your sign-in is saved at ${path}.`);
           return 0;
