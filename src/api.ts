@@ -51,6 +51,9 @@ export function resolveApiUrl(
   } catch {
     throw new Error(`"${trimmed}" isn't a valid marketplace URL.`);
   }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('The marketplace URL must not include a username or password.');
+  }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
     throw new Error('The marketplace URL must use https, except for localhost.');
@@ -215,7 +218,7 @@ export function tokenFor(
   apiUrl: string,
   credentials: Credentials | null = savedCredentials(product),
 ): TokenForResult {
-  const fromFlag = values.token ?? process.env.TRIFLARE_TOKEN;
+  const fromFlag = values.token || process.env.TRIFLARE_TOKEN;
   if (fromFlag) {
     if (!isValidToken(fromFlag)) throw new Error('The token is not valid.');
     return { token: fromFlag, credentials: null };

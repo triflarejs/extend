@@ -1,4 +1,17 @@
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Credentials, ExtendProduct } from './types.ts';
@@ -9,6 +22,93 @@ const STALE_LOCK_MS = 30000;
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException).code;
+}
+
+function restoreClaimedLock(source: string, lockPath: string): void {
+  try {
+    linkSync(source, lockPath);
+  } catch (error) {
+    if (errorCode(error) !== 'EEXIST') {
+      try {
+        renameSync(source, lockPath);
+      } catch (renameError) {
+        if (errorCode(renameError) !== 'ENOENT') throw renameError;
+      }
+      return;
+    }
+  }
+  try {
+    unlinkSync(source);
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error;
+  }
+}
+
+function claimLockPath(lockPath: string, label: string): string | null {
+  const claimPath = `${lockPath}.${label}-${process.pid}-${randomUUID()}`;
+  try {
+    renameSync(lockPath, claimPath);
+    return claimPath;
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function removeOwnedLock(lockPath: string, owner: string): void {
+  let snapshot: string;
+  try {
+    snapshot = readFileSync(lockPath, 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return;
+    throw error;
+  }
+  if (snapshot !== owner) return;
+  const claimPath = claimLockPath(lockPath, 'release');
+  if (!claimPath) return;
+  let claimed: string;
+  try {
+    claimed = readFileSync(claimPath, 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return;
+    restoreClaimedLock(claimPath, lockPath);
+    throw error;
+  }
+  if (claimed !== owner) {
+    restoreClaimedLock(claimPath, lockPath);
+    return;
+  }
+  try {
+    unlinkSync(claimPath);
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error;
+  }
+}
+
+function recoverStaleLock(lockPath: string, staleContent: string): void {
+  const claimPath = claimLockPath(lockPath, 'stale');
+  if (!claimPath) return;
+  let claimed: string;
+  try {
+    claimed = readFileSync(claimPath, 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return;
+    restoreClaimedLock(claimPath, lockPath);
+    throw error;
+  }
+  if (claimed !== staleContent) {
+    restoreClaimedLock(claimPath, lockPath);
+    return;
+  }
+  try {
+    unlinkSync(claimPath);
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error;
+  }
 }
 
 function sleepSync(ms: number): void {
@@ -24,35 +124,49 @@ export function withCredentialsLock<T>(product: ExtendProduct, action: () => T):
   const path = credentialsPath(product);
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const owner = `${process.pid}:${randomUUID()}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let contention: unknown = null;
   for (;;) {
+    let descriptor: number;
     try {
-      const descriptor = openSync(lockPath, 'wx', 0o600);
+      descriptor = openSync(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+      contention = error;
+      descriptor = -1;
+    }
+    if (descriptor !== -1) {
+      try {
+        writeFileSync(descriptor, owner, 'utf8');
+      } catch (error) {
+        closeSync(descriptor);
+        rmSync(lockPath, { force: true });
+        throw error;
+      }
       closeSync(descriptor);
       break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      try {
-        const stats = statSync(lockPath);
-        if (Date.now() - stats.mtimeMs > STALE_LOCK_MS) {
-          rmSync(lockPath, { force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`We couldn't lock your saved sign-in at ${path} because another process held it.`, {
-          cause: error,
-        });
-      }
-      sleepSync(LOCK_RETRY_MS);
     }
+    try {
+      const stats = statSync(lockPath);
+      if (Date.now() - stats.mtimeMs > STALE_LOCK_MS) {
+        const staleContent = readFileSync(lockPath, 'utf8');
+        recoverStaleLock(lockPath, staleContent);
+      }
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`We couldn't lock your saved sign-in at ${path} because another process held it.`, {
+        cause: contention,
+      });
+    }
+    sleepSync(LOCK_RETRY_MS);
   }
   try {
     return action();
   } finally {
-    rmSync(lockPath, { force: true });
+    removeOwnedLock(lockPath, owner);
   }
 }
 
@@ -81,8 +195,15 @@ export function writeCredentials(product: ExtendProduct, credentials: Credential
   const path = credentialsPath(product);
   return withCredentialsLock(product, () => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-    chmodSync(path, 0o600);
+    const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tempPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
+      chmodSync(tempPath, 0o600);
+      renameSync(tempPath, path);
+    } catch (error) {
+      rmSync(tempPath, { force: true });
+      throw error;
+    }
     return path;
   });
 }

@@ -19,7 +19,6 @@ const SERVED_PATH = '/extension.js';
 const DEBOUNCE_MS = 50;
 
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.yml', '.yaml']);
-const EMPTY_DIGEST = createHash('sha1').update('').digest('hex');
 
 function fileDigest(path: string): string | null {
   try {
@@ -55,14 +54,6 @@ function snapshotDigests(
   };
   walk(root);
   return digests;
-}
-
-function mergeDigests(before: Map<string, string>, after: Map<string, string>): Map<string, string> {
-  const merged = new Map<string, string>();
-  for (const [path, digest] of before) {
-    if (after.has(path)) merged.set(path, digest);
-  }
-  return merged;
 }
 
 function buildInChildProcess(
@@ -255,18 +246,33 @@ export function devCommand(product: ExtendProduct): Command {
       let shuttingDown = false;
       let activeChild: ChildProcess | null = null;
       let activeRebuild: Promise<void> | null = null;
-      const queuedPaths = new Map<string, string>();
+      const queuedPaths = new Set<string>();
+      const queuedNonFilePaths = new Set<string>();
       const timerPaths = new Set<string>();
-      const takeQueuedChange = (): string | undefined => {
-        for (const [path, recorded] of queuedPaths) {
-          const current = fileDigest(path);
-          if (current === null) continue;
-          if ((recorded !== EMPTY_DIGEST && recorded !== current) || digests?.get(path) !== current) {
-            queuedPaths.clear();
-            return path;
-          }
+      const hasQueuedChanges = (): boolean => queuedPaths.size > 0 || queuedNonFilePaths.size > 0;
+      const settlesAsChange = (path: string): boolean => {
+        const current = fileDigest(path);
+        if (current !== null) return digests?.get(path) !== current;
+        try {
+          if (statSync(path).isDirectory()) return true;
+        } catch {
+          // The path is gone; check whether any built file was removed with it.
         }
+        if (digests?.has(path)) return true;
+        const prefix = `${path}${sep}`;
+        if (!digests) return false;
+        for (const builtPath of digests.keys()) {
+          if (builtPath.startsWith(prefix)) return true;
+        }
+        return false;
+      };
+      const takeQueuedChange = (): string | undefined => {
+        const candidates = [...queuedPaths, ...queuedNonFilePaths];
         queuedPaths.clear();
+        queuedNonFilePaths.clear();
+        for (const path of candidates) {
+          if (settlesAsChange(path)) return path;
+        }
         return undefined;
       };
 
@@ -276,7 +282,7 @@ export function devCommand(product: ExtendProduct): Command {
           json: ctx.mode === 'json',
           onHook: (phase, command) => ctx.log.step(`Running the ${phase} build hook: ${command}`),
         });
-        digests = mergeDigests(before, snapshotDigests(root, skipDirectory, skipFile));
+        digests = before;
         if (!result.ok || !result.output) {
           ctx.log.error("We found a few things to fix. Here's what we noticed:");
           reportIssues(ctx, 'error', 'E_DEV_BUILD', result.errorIssues);
@@ -312,7 +318,7 @@ export function devCommand(product: ExtendProduct): Command {
             if (activeChild === child) activeChild = null;
           }
         })();
-        digests = mergeDigests(before, snapshotDigests(root, skipDirectory, skipFile));
+        digests = before;
         if (!result.ok) {
           ctx.log.error(
             "We hit a problem while building. Here's what we found:",
@@ -346,7 +352,7 @@ export function devCommand(product: ExtendProduct): Command {
           await compile();
         } finally {
           building = false;
-          if (!shuttingDown && queuedPaths.size > 0) {
+          if (!shuttingDown && hasQueuedChanges()) {
             const changedPath = takeQueuedChange();
             if (changedPath !== undefined) {
               pending ??= relative(process.cwd(), changedPath);
@@ -360,8 +366,8 @@ export function devCommand(product: ExtendProduct): Command {
         if (shuttingDown) return;
         const digest = fileDigest(path);
         if (building) {
-          if (digest === null) return;
-          if (!queuedPaths.has(path)) queuedPaths.set(path, digest);
+          if (digest === null) queuedNonFilePaths.add(path);
+          else queuedPaths.add(path);
           pending ??= relative(process.cwd(), path);
           return;
         }
@@ -396,7 +402,7 @@ export function devCommand(product: ExtendProduct): Command {
         }
       })();
       let queuedChanged: string | null = null;
-      if (queuedPaths.size > 0) {
+      if (hasQueuedChanges()) {
         const changedPath = takeQueuedChange();
         if (changedPath !== undefined) queuedChanged = changedPath;
       }
