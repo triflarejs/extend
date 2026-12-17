@@ -19,6 +19,7 @@ const SERVED_PATH = '/extension.js';
 const DEBOUNCE_MS = 50;
 
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.yml', '.yaml']);
+const EMPTY_DIGEST = createHash('sha1').update('').digest('hex');
 
 function fileDigest(path: string): string | null {
   try {
@@ -260,7 +261,7 @@ export function devCommand(product: ExtendProduct): Command {
         for (const [path, recorded] of queuedPaths) {
           const current = fileDigest(path);
           if (current === null) continue;
-          if (recorded !== current || digests?.get(path) !== current) {
+          if ((recorded !== EMPTY_DIGEST && recorded !== current) || digests?.get(path) !== current) {
             queuedPaths.clear();
             return path;
           }

@@ -42,7 +42,9 @@ export function withCredentialsLock<T>(product: ExtendProduct, action: () => T):
         continue;
       }
       if (Date.now() >= deadline) {
-        throw new Error(`We couldn't lock your saved sign-in at ${path} because another process held it.`);
+        throw new Error(`We couldn't lock your saved sign-in at ${path} because another process held it.`, {
+          cause: error,
+        });
       }
       sleepSync(LOCK_RETRY_MS);
     }
@@ -89,10 +91,7 @@ export function clearCredentials(product: ExtendProduct): void {
   rmSync(credentialsPath(product), { force: true });
 }
 
-export function clearCredentialsIfUnchanged(
-  product: ExtendProduct,
-  expected: Credentials,
-): 'removed' | 'changed' {
+export function clearCredentialsIfUnchanged(product: ExtendProduct, expected: Credentials): 'removed' | 'changed' {
   return withCredentialsLock(product, () => {
     const current = readCredentials(product);
     if (!current) return 'removed';

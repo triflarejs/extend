@@ -182,7 +182,7 @@ export function publishCommand(product: ExtendProduct): Command {
       const configPath = resolve(ctx.flags.config);
       let config;
       let settings;
-      let configSnapshot = '';
+      let configSnapshot: string;
       try {
         const read = readProjectConfigText(configPath);
         configSnapshot = read.text;
