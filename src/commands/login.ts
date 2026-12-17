@@ -45,7 +45,7 @@ export function loginCommand(product: ExtendProduct): Command {
         return 1;
       }
 
-      const clientName = (product.marketplace.clientName ?? product.name ?? 'extend').slice(0, CLIENT_NAME_MAX);
+      const clientName = product.name.slice(0, CLIENT_NAME_MAX);
 
       const spinner = ctx.spinner({ text: `Asking ${apiUrl} for a sign-in code...` });
       spinner.start();

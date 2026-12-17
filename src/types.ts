@@ -4,7 +4,6 @@ import type { ProductManifest } from '@triflarejs/libproduct';
 export type MarketplaceSettings = {
   apiUrl: string;
   webUrl?: string;
-  clientName: string;
   configDirectory: string;
   maxSourceBytes: number;
   publishTimeoutMs: number;
@@ -14,7 +13,6 @@ export type ProductDefaults = {
   configFilename: string;
   outputDirectory: string;
   devPort: number;
-  tertiaryColor: string;
 };
 
 export interface ExtendProduct {
@@ -23,8 +21,6 @@ export interface ExtendProduct {
   command: string;
   version: string;
   tagline?: string;
-  author?: string;
-  homepage?: string;
   branding: Branding;
   marketplace: MarketplaceSettings;
   defaults: ProductDefaults;

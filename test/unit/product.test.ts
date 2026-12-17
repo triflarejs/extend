@@ -13,22 +13,20 @@ test('loadExtendProduct reads the libproduct manifest and custom sections', asyn
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
   expect(product.name).toBe('Triflare Extend');
   expect(product.command).toBe('extend');
+  expect(product.tagline).toBe('Build, test, and ship TurboWarp extensions.');
   expect(product.version).toBe(pkg.version);
   expect(product.branding.colors).toEqual({
-    primary: '#FFA448',
-    secondary: '#E67E22',
+    primary: '#E67E22',
   });
   expect(product.marketplace).toEqual({
     apiUrl: 'https://marketplace.sdisk.us/api/v1',
     webUrl: 'https://marketplace.sdisk.us',
-    clientName: 'Triflare Extend',
     configDirectory: 'triflare',
     maxSourceBytes: 1048576,
     publishTimeoutMs: 120000,
   });
   expect(product.defaults.devPort).toBe(8000);
   expect(product.defaults.configFilename).toBe('extend.yml');
-  expect(product.defaults.tertiaryColor).toBe('#D46C10');
 });
 
 test('readProjectConfig parses nested mappings and block lists', () => {

@@ -34,9 +34,8 @@ test('init scaffolds a project that builds', () => {
     expect(readFileSync(join(dir, 'README.md'), 'utf8')).toMatch(/My Extension/);
 
     const scaffold = readFileSync(join(dir, 'extend.yml'), 'utf8');
-    expect(scaffold).toMatch(/color1: "#FFA448"/);
-    expect(scaffold).toMatch(/color2: "#E67E22"/);
-    expect(scaffold).toMatch(/color3: "#D46C10"/);
+    expect(scaffold).toMatch(/color1: "#E67E22"/);
+    expect(scaffold).not.toMatch(/color2|color3/);
 
     const validate = runCli(['validate'], dir);
     expect(validate.status).toBe(0);

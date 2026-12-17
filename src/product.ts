@@ -7,7 +7,6 @@ import { version } from './version.ts';
 
 const DEFAULT_MARKETPLACE: MarketplaceSettings = {
   apiUrl: 'https://marketplace.sdisk.us/api/v1',
-  clientName: 'Triflare Extend',
   configDirectory: 'triflare',
   maxSourceBytes: 1048576,
   publishTimeoutMs: 120000,
@@ -17,7 +16,6 @@ const DEFAULT_DEFAULTS: ProductDefaults = {
   configFilename: 'extend.yml',
   outputDirectory: 'dist',
   devPort: 8000,
-  tertiaryColor: '#D46C10',
 };
 
 function readMarketplace(manifest: ProductManifest): MarketplaceSettings {
@@ -29,11 +27,8 @@ function readDefaults(manifest: ProductManifest): ProductDefaults {
 }
 
 function buildBranding(manifest: ProductManifest): Branding {
-  const colors: { primary?: string; secondary?: string } = {};
+  const colors: { primary?: string } = {};
   if (manifest.theme.accent !== undefined) colors.primary = manifest.theme.accent;
-  if (manifest.theme.accentSecondary !== undefined) {
-    colors.secondary = manifest.theme.accentSecondary;
-  }
   return {
     name: manifest.name,
     ...(manifest.command !== undefined && { binary: manifest.command }),
@@ -51,8 +46,6 @@ export async function loadExtendProduct(): Promise<ExtendProduct> {
     command: manifest.command ?? manifest.name.toLowerCase().replace(/\s+/g, '-'),
     version,
     ...(manifest.tagline !== undefined && { tagline: manifest.tagline }),
-    ...(manifest.author !== undefined && { author: manifest.author }),
-    ...(manifest.homepage !== undefined && { homepage: manifest.homepage }),
     branding: buildBranding(manifest),
     marketplace: readMarketplace(manifest),
     defaults: readDefaults(manifest),

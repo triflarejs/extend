@@ -5,14 +5,11 @@ import type { Command } from '@triflarejs/libconsole';
 import { logLayoutWidth } from '../layout.ts';
 import type { ExtendProduct } from '../types.ts';
 
-function themeColors(product: ExtendProduct): { primary: string; secondary: string; tertiary: string } {
-  const primary = product.manifest.theme.accent ?? '#FFA448';
-  const secondary = product.manifest.theme.accentSecondary ?? '#E67E22';
-  const tertiary = product.defaults.tertiaryColor || secondary;
-  return { primary, secondary, tertiary };
+function themeColor(product: ExtendProduct): string {
+  return product.manifest.theme.accent ?? '#E67E22';
 }
 
-function templateYml(colors: { primary: string; secondary: string; tertiary: string }): string {
+function templateYml(color: string): string {
   return `name: "my-extension"
 version: "0.1.0"
 description: ""
@@ -26,9 +23,7 @@ extension:
   id: "myextension"
   name: "My Extension"
   className: "MyExtension"
-  color1: "${colors.primary}"
-  color2: "${colors.secondary}"
-  color3: "${colors.tertiary}"
+  color1: "${color}"
 
 blocks:
   - opcode: hello
@@ -93,7 +88,7 @@ A TurboWarp extension built with Triflare Extend.
 
 function files(product: ExtendProduct): Record<string, () => string> {
   return {
-    [product.defaults.configFilename]: () => templateYml(themeColors(product)),
+    [product.defaults.configFilename]: () => templateYml(themeColor(product)),
     'package.json': () => templatePackageJson(),
     'README.md': () => templateReadme(),
     'src/index.js': () => templateIndex(),
