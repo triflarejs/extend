@@ -26,6 +26,19 @@ const testGlobal = globalThis as unknown as {
   __registered: FakeExtension | undefined;
 };
 
+function captureConsoleLog<T>(run: () => T): { result: T; calls: unknown[][] } {
+  const original = console.log;
+  const calls: unknown[][] = [];
+  console.log = (...args: unknown[]) => {
+    calls.push(args);
+  };
+  try {
+    return { result: run(), calls };
+  } finally {
+    console.log = original;
+  }
+}
+
 function executeExtension(code: string, { unsandboxed }: { unsandboxed?: boolean } = {}) {
   testGlobal.Scratch = {
     BlockType: {
@@ -117,7 +130,10 @@ test('compiled extension runs and behaves like a real extension', async () => {
 
   expect(extension.square({ VALUE: 5 })).toBe(25);
   expect(extension.shout({ THING: 'wow' })).toBe('wow!');
-  extension.logMessage({ MESSAGE: 'hi' });
+  const logged = captureConsoleLog(() => {
+    extension.logMessage({ MESSAGE: 'hi' });
+  });
+  expect(logged.calls).toEqual([['[Super Utilities]:', 'hi']]);
 });
 
 test('getInfo injects null; omitted topics', async () => {
@@ -216,8 +232,9 @@ blocks:
     const project = await loadProject(join(dir, 'extend.yml'));
     const code = compileExtension(project, await loadExtendProduct());
     expect(code).not.toMatch(/\n {2}return console\.log/);
-    const info = executeExtension(code).getInfo();
-    expect(info.id).toBe('setupDemo');
+    const captured = captureConsoleLog(() => executeExtension(code).getInfo());
+    expect(captured.result.id).toBe('setupDemo');
+    expect(captured.calls).toEqual([['setup ran']]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
