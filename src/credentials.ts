@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -148,10 +148,15 @@ export function withCredentialsLock<T>(product: ExtendProduct, action: () => T):
       break;
     }
     try {
-      const stats = statSync(lockPath);
-      if (Date.now() - stats.mtimeMs > STALE_LOCK_MS) {
-        const staleContent = readFileSync(lockPath, 'utf8');
-        recoverStaleLock(lockPath, staleContent);
+      const lockDescriptor = openSync(lockPath, 'r');
+      try {
+        const stats = fstatSync(lockDescriptor);
+        if (Date.now() - stats.mtimeMs > STALE_LOCK_MS) {
+          const staleContent = readFileSync(lockDescriptor, 'utf8');
+          recoverStaleLock(lockPath, staleContent);
+        }
+      } finally {
+        closeSync(lockDescriptor);
       }
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') throw error;
