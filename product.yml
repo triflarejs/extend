@@ -1,23 +1,23 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/triflarejs/libproduct/latest/product.schema.json
 
 # Identity
-name: "Triflare Extend"
-command: "extend"
-tagline: "Build, test, and ship TurboWarp extensions."
+name: 'Triflare Extend'
+command: 'extend'
+tagline: 'Build, test, and ship TurboWarp extensions.'
 
 # Theme color
 theme:
-  accent: "#FFA448" # The third step in the icon
+  accent: '#FFA448' # The third step in the icon
 
 # Extend custom sections
 marketplace:
-  apiUrl: "https://marketplace.sdisk.us/api/v1"
-  webUrl: "https://marketplace.sdisk.us"
-  configDirectory: "triflare"
+  apiUrl: 'https://marketplace.sdisk.us/api/v1'
+  webUrl: 'https://marketplace.sdisk.us'
+  configDirectory: 'triflare'
   maxSourceBytes: 1048576
   publishTimeoutMs: 120000
 
 defaults:
-  configFilename: "extend.yml"
-  outputDirectory: "dist"
+  configFilename: 'extend.yml'
+  outputDirectory: 'dist'
   devPort: 8000

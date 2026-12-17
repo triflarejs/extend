@@ -6,7 +6,7 @@ import { logLayoutWidth } from '../layout.ts';
 import type { ExtendProduct } from '../types.ts';
 
 function themeColor(product: ExtendProduct): string {
-  return product.manifest.theme.accent ?? '#E67E22';
+  return product.manifest.theme.accent ?? '#FFA448';
 }
 
 function templateYml(color: string): string {

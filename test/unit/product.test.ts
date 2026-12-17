@@ -16,7 +16,7 @@ test('loadExtendProduct reads the libproduct manifest and custom sections', asyn
   expect(product.tagline).toBe('Build, test, and ship TurboWarp extensions.');
   expect(product.version).toBe(pkg.version);
   expect(product.branding.colors).toEqual({
-    primary: '#E67E22',
+    primary: '#FFA448',
   });
   expect(product.marketplace).toEqual({
     apiUrl: 'https://marketplace.sdisk.us/api/v1',
