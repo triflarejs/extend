@@ -32,12 +32,18 @@ export function readBuildHooks(config: unknown): BuildHooks {
 export function runBuildHook(
   phase: 'before' | 'after',
   command: string,
-  { root, output = null }: { root: string; output?: string | null },
+  { root, output = null, json = false }: { root: string; output?: string | null; json?: boolean },
 ): Promise<string | null> {
   return new Promise((finish) => {
     const env: NodeJS.ProcessEnv = { ...process.env, EXTEND_ROOT: root, EXTEND_PHASE: phase };
     if (output) env.EXTEND_OUTPUT = output;
-    const child: ChildProcess = spawn(command, { cwd: root, shell: true, stdio: 'inherit', env });
+    const child: ChildProcess = spawn(command, {
+      cwd: root,
+      shell: true,
+      stdio: json ? ['inherit', 'pipe', 'inherit'] : 'inherit',
+      env,
+    });
+    if (json) child.stdout?.on('data', (chunk: Buffer | string) => process.stderr.write(chunk));
     child.on('error', (err) => {
       finish(`The build.${phase} command "${command}" couldn't start: ${err.message}`);
     });

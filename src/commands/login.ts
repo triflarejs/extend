@@ -3,7 +3,6 @@ import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, isValidToken, resolveApiUrl, savedCredentials, MarketplaceError } from '../api.ts';
 import { isValidNamespace } from '../remote.ts';
 import { writeCredentials } from '../credentials.ts';
-import { logLayoutWidth } from '../layout.ts';
 import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
@@ -38,6 +37,14 @@ export function loginCommand(product: ExtendProduct): Command {
     description: 'Sign in by approving a code in your browser',
     flags: remoteFlags(),
     run: async (ctx) => {
+      if (ctx.mode === 'quiet') {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_LOGIN_QUIET',
+          message: "Sign-in needs to show the approval link and code, so it can't run with --quiet.",
+        });
+        return 1;
+      }
       let apiUrl: string;
       try {
         apiUrl = resolveApiUrl(product, ctx.flags.api, savedCredentials(product));
@@ -75,17 +82,10 @@ export function loginCommand(product: ExtendProduct): Command {
 
       const verificationUrl = pending.verificationUriComplete ?? pending.verificationUri ?? apiUrl;
       const minutes = Math.max(1, Math.round(pending.expiresIn / 60));
-      ctx.log.info(
-        ctx.box({
-          title: 'Approve sign-in',
-          content: [
-            `Open: ${verificationUrl}`,
-            `Code: ${pending.userCode}`,
-            `Expires in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
-          ],
-          maxWidth: logLayoutWidth(),
-        }),
-      );
+      ctx.log.info('Approve sign-in:', { meta: { verificationUrl, userCode: pending.userCode } });
+      ctx.log.info(`Open: ${verificationUrl}`);
+      ctx.log.info(`Code: ${pending.userCode}`);
+      ctx.log.info(`Expires in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
 
       const deadline = Date.now() + pending.expiresIn * 1000;
       let wait = Math.max(1, Number(pending.interval) || 5) * 1000;

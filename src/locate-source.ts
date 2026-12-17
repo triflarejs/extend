@@ -12,6 +12,12 @@ interface SourceFile {
   text: string;
 }
 
+export type SourceIndex = SourceFile[];
+
+export function createSourceIndex(root: string, entryFile: string | null): SourceIndex {
+  return readSourceFiles(root, entryFile);
+}
+
 export interface SourceMatch {
   location: SourceLocation;
   source: string;
@@ -75,7 +81,12 @@ function readSourceFiles(root: string, entryFile: string | null): SourceFile[] {
   return files;
 }
 
-export function locateFunction(fn: unknown, root: string, entryFile: string | null): SourceMatch | undefined {
+export function locateFunction(
+  fn: unknown,
+  root: string,
+  entryFile: string | null,
+  index?: SourceIndex,
+): SourceMatch | undefined {
   if (typeof fn !== 'function') return undefined;
   let text: string;
   try {
@@ -84,7 +95,7 @@ export function locateFunction(fn: unknown, root: string, entryFile: string | nu
     return undefined;
   }
   if (!text || text.includes('[native code]')) return undefined;
-  const files = readSourceFiles(root, entryFile);
+  const files = index ?? readSourceFiles(root, entryFile);
   const lines = text.split('\n');
   for (const file of files) {
     let offset = file.text.indexOf(text);

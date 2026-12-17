@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, watch } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
@@ -64,11 +64,16 @@ function mergeDigests(before: Map<string, string>, after: Map<string, string>): 
   return merged;
 }
 
-function buildInChildProcess(configPath: string, output: string): Promise<{ ok: boolean; stderr: string }> {
+function buildInChildProcess(
+  configPath: string,
+  output: string,
+  onChild?: (child: ChildProcess) => void,
+): Promise<{ ok: boolean; stderr: string }> {
   return new Promise((finish) => {
     const child = spawn(process.execPath, [cliPath, 'build', '--config', configPath, '--out', output], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    onChild?.(child);
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer | string) => {
       stderr += chunk.toString();
@@ -79,42 +84,90 @@ function buildInChildProcess(configPath: string, output: string): Promise<{ ok: 
   });
 }
 
+interface WatchedDirectory {
+  watcher: ReturnType<typeof watch>;
+  dev: number;
+  ino: number;
+}
+
 function watchTree(
   root: string,
   skipDirectory: (dir: string) => boolean,
   skipFile: (path: string) => boolean,
   onChange: (path: string) => void,
 ): () => void {
-  const watchers = new Map<string, ReturnType<typeof watch>>();
-  const add = (dir: string): void => {
-    if (skipDirectory(dir) || watchers.has(dir)) return;
+  const watchers = new Map<string, WatchedDirectory>();
+  const identity = (dir: string): { dev: number; ino: number } | null => {
     try {
-      watchers.set(
-        dir,
-        watch(dir, (_event, filename) => {
-          if (!filename) {
-            onChange(dir);
-            return;
-          }
-          const path = join(dir, filename.toString());
-          if (existsSync(path) && statSync(path).isDirectory()) {
-            add(path);
-            return;
-          }
-          if (!skipFile(path)) onChange(path);
-        }),
-      );
+      const stats = statSync(dir);
+      return stats.isDirectory() ? { dev: stats.dev, ino: stats.ino } : null;
+    } catch {
+      return null;
+    }
+  };
+  const isCurrent = (dir: string, entry: WatchedDirectory): boolean => {
+    const current = identity(dir);
+    return current !== null && current.dev === entry.dev && current.ino === entry.ino;
+  };
+  const remove = (dir: string): void => {
+    const entry = watchers.get(dir);
+    if (!entry) return;
+    try {
+      entry.watcher.close();
+    } catch {
+      // The watcher may already be closed.
+    }
+    watchers.delete(dir);
+  };
+  const prune = (): void => {
+    for (const [dir, entry] of watchers) {
+      if (!isCurrent(dir, entry)) remove(dir);
+    }
+  };
+  const add = (dir: string): boolean => {
+    if (skipDirectory(dir)) return false;
+    const existing = watchers.get(dir);
+    if (existing && isCurrent(dir, existing)) return false;
+    if (existing) remove(dir);
+    const current = identity(dir);
+    if (!current) return false;
+    try {
+      const watcher = watch(dir, (_event, filename) => {
+        prune();
+        if (!filename) {
+          onChange(dir);
+          return;
+        }
+        const path = join(dir, filename.toString());
+        let isDirectory: boolean;
+        try {
+          isDirectory = existsSync(path) && statSync(path).isDirectory();
+        } catch {
+          isDirectory = false;
+        }
+        if (isDirectory) {
+          if (add(path) && !skipDirectory(path)) onChange(path);
+          return;
+        }
+        if (!skipFile(path)) onChange(path);
+      });
+      watcher.on('error', () => {
+        remove(dir);
+        onChange(dir);
+      });
+      watchers.set(dir, { watcher, ...current });
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.isDirectory()) add(join(dir, entry.name));
       }
+      return true;
     } catch {
-      watchers.get(dir)?.close();
-      watchers.delete(dir);
+      remove(dir);
+      return false;
     }
   };
   add(root);
   return () => {
-    for (const watcher of watchers.values()) watcher.close();
+    for (const entry of watchers.values()) entry.watcher.close();
     watchers.clear();
   };
 }
@@ -158,10 +211,15 @@ export function devCommand(product: ExtendProduct): Command {
       let outputPath = '';
       let outputRel = '';
       let outputDirRel = '';
+      let entryPointRel = '';
       const readSettings = (latest: ProjectConfig): void => {
         outputPath = resolveOutputPath(product, latest, root, out);
         outputRel = relative(root, outputPath);
         outputDirRel = relative(root, dirname(outputPath));
+        entryPointRel =
+          typeof latest.entryPoint === 'string' && latest.entryPoint
+            ? relative(root, resolve(root, latest.entryPoint))
+            : '';
         title = latest.extension?.name ?? latest.name ?? product.name;
       };
       readSettings(config);
@@ -170,22 +228,42 @@ export function devCommand(product: ExtendProduct): Command {
         rel.split(sep).some((part) => part.startsWith('.') || part === 'node_modules');
       const inside = (rel: string, base: string): boolean =>
         base !== '' && (rel === base || rel.startsWith(`${base}${sep}`));
+      const isDedicatedOutputDir = (): boolean => {
+        if (outputDirRel === '' || outputDirRel === '.' || outputDirRel.startsWith('..')) return false;
+        if (inside(relative(root, configPath), outputDirRel)) return false;
+        if (entryPointRel !== '' && inside(entryPointRel, outputDirRel)) return false;
+        return true;
+      };
       const skipDirectory = (dir: string): boolean => {
         const rel = relative(root, dir);
-        return rel !== '' && !rel.startsWith('..') && (inside(rel, outputDirRel) || hidden(rel));
+        return (
+          rel !== '' && !rel.startsWith('..') && ((isDedicatedOutputDir() && inside(rel, outputDirRel)) || hidden(rel))
+        );
       };
       const skipFile = (path: string): boolean => {
         const rel = relative(root, path);
         if (rel === '' || rel.startsWith('..')) return true;
-        if (rel === outputRel || inside(rel, outputDirRel)) return true;
+        if (rel === outputRel) return true;
+        if (isDedicatedOutputDir() && inside(rel, outputDirRel)) return true;
         return hidden(rel) || !SOURCE_EXTENSIONS.has(extname(path).toLowerCase());
       };
 
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let pending: string | null = null;
+      let building = false;
+      let shuttingDown = false;
+      let activeChild: ChildProcess | null = null;
+      let activeRebuild: Promise<void> | null = null;
+      const queuedPaths = new Set<string>();
+      const timerPaths = new Set<string>();
+
       const compileInProcess = async (): Promise<boolean> => {
+        const before = snapshotDigests(root, skipDirectory, skipFile);
         const result = await buildProduct(product, configPath, out, {
+          json: ctx.mode === 'json',
           onHook: (phase, command) => ctx.log.step(`Running the ${phase} build hook: ${command}`),
         });
-        digests = snapshotDigests(root, skipDirectory, skipFile);
+        digests = mergeDigests(before, snapshotDigests(root, skipDirectory, skipFile));
         if (!result.ok || !result.output) {
           ctx.log.error("We found a few things to fix. Here's what we noticed:");
           reportIssues(ctx, 'error', 'E_DEV_BUILD', result.errorIssues);
@@ -210,7 +288,17 @@ export function devCommand(product: ExtendProduct): Command {
           return false;
         }
         const before = snapshotDigests(root, skipDirectory, skipFile);
-        const result = await buildInChildProcess(configPath, outputPath);
+        const result = await (async () => {
+          let child: ChildProcess | null = null;
+          try {
+            return await buildInChildProcess(configPath, outputPath, (spawned) => {
+              child = spawned;
+              activeChild = spawned;
+            });
+          } finally {
+            if (activeChild === child) activeChild = null;
+          }
+        })();
         digests = mergeDigests(before, snapshotDigests(root, skipDirectory, skipFile));
         if (!result.ok) {
           ctx.log.error(
@@ -224,7 +312,82 @@ export function devCommand(product: ExtendProduct): Command {
         return true;
       };
 
-      const built = await compileInProcess();
+      function scheduleRebuild(): void {
+        if (shuttingDown || building) return;
+        const promise = rebuild();
+        activeRebuild = promise;
+        void promise
+          .finally(() => {
+            if (activeRebuild === promise) activeRebuild = null;
+          })
+          .catch(() => {});
+      }
+
+      async function rebuild(): Promise<void> {
+        if (building || shuttingDown) return;
+        building = true;
+        const changed = pending;
+        pending = null;
+        try {
+          if (changed) ctx.log.step(`We noticed a change in ${changed} and updated your preview.`);
+          await compile();
+        } finally {
+          building = false;
+          if (!shuttingDown && queuedPaths.size > 0) {
+            const paths = [...queuedPaths];
+            queuedPaths.clear();
+            const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
+            if (changedPath !== undefined) {
+              pending ??= relative(process.cwd(), changedPath);
+              scheduleRebuild();
+            }
+          }
+        }
+      }
+
+      const stopWatching = watchTree(root, skipDirectory, skipFile, (path) => {
+        if (shuttingDown) return;
+        if (digests?.get(path) === fileDigest(path)) return;
+        pending ??= relative(process.cwd(), path);
+        if (building) {
+          queuedPaths.add(path);
+          return;
+        }
+        timerPaths.add(path);
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = null;
+          if (shuttingDown) {
+            timerPaths.clear();
+            return;
+          }
+          const paths = [...timerPaths];
+          timerPaths.clear();
+          const changedPath = paths.find((candidate) => digests?.get(candidate) !== fileDigest(candidate));
+          if (changedPath === undefined) {
+            pending = null;
+            return;
+          }
+          pending = relative(process.cwd(), changedPath);
+          scheduleRebuild();
+        }, DEBOUNCE_MS);
+      });
+
+      const built = await (async () => {
+        building = true;
+        try {
+          return await compileInProcess();
+        } finally {
+          building = false;
+        }
+      })();
+      let queuedChanged: string | null = null;
+      if (queuedPaths.size > 0) {
+        const paths = [...queuedPaths];
+        queuedPaths.clear();
+        const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
+        if (changedPath !== undefined) queuedChanged = changedPath;
+      }
 
       let server: DevServer;
       try {
@@ -239,6 +402,14 @@ export function devCommand(product: ExtendProduct): Command {
         });
       } catch (error) {
         const err = error as NodeJS.ErrnoException;
+        shuttingDown = true;
+        if (timer) clearTimeout(timer);
+        timerPaths.clear();
+        stopWatching();
+        const childToStop = activeChild as ChildProcess | null;
+        if (childToStop) childToStop.kill('SIGTERM');
+        const buildToWait = activeRebuild as Promise<void> | null;
+        if (buildToWait) await buildToWait.catch(() => {});
         ctx.diagnostic({
           severity: 'error',
           code: 'E_DEV_SERVER',
@@ -257,54 +428,23 @@ export function devCommand(product: ExtendProduct): Command {
         });
       }
       ctx.log.step("Watching for changes. Press Ctrl+C when you're done.");
-
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      let pending: string | null = null;
-      let building = false;
-      const queuedPaths = new Set<string>();
-
-      async function rebuild(): Promise<void> {
-        if (building) return;
-        building = true;
-        const changed = pending;
-        pending = null;
-        try {
-          if (changed) ctx.log.step(`We noticed a change in ${changed} and updated your preview.`);
-          await compile();
-        } finally {
-          building = false;
-          if (queuedPaths.size > 0) {
-            const paths = [...queuedPaths];
-            queuedPaths.clear();
-            const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
-            if (changedPath !== undefined) {
-              pending ??= relative(process.cwd(), changedPath);
-              void rebuild();
-            }
-          }
-        }
+      if (queuedChanged !== null) {
+        pending ??= relative(process.cwd(), queuedChanged);
+        scheduleRebuild();
       }
 
-      const stopWatching = watchTree(root, skipDirectory, skipFile, (path) => {
-        if (digests?.get(path) === fileDigest(path)) return;
-        pending ??= relative(process.cwd(), path);
-        if (building) {
-          queuedPaths.add(path);
-          return;
-        }
-        if (timer) return;
-        timer = setTimeout(() => {
-          timer = null;
-          void rebuild();
-        }, DEBOUNCE_MS);
+      await new Promise<void>((done) => {
+        process.once('SIGINT', done);
+        process.once('SIGTERM', done);
       });
-
-      await new Promise<void>((stopped) => {
-        process.once('SIGINT', stopped);
-        process.once('SIGTERM', stopped);
-      });
+      shuttingDown = true;
       if (timer) clearTimeout(timer);
+      timerPaths.clear();
       stopWatching();
+      const childToStop = activeChild as ChildProcess | null;
+      if (childToStop) childToStop.kill('SIGTERM');
+      const buildToWait = activeRebuild as Promise<void> | null;
+      if (buildToWait) await buildToWait.catch(() => {});
       await server.close();
       return 0;
     },

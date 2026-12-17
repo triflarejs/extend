@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
+import { parseDocument } from 'yaml';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command, CommandContext } from '@triflarejs/libconsole';
 import { apiRequest, extensionPath, MarketplaceError, type ApiResponse } from '../api.ts';
@@ -96,16 +97,31 @@ function archivedPackageJson<F, A>(data: Buffer, ctx: CommandContext<F, A>): Buf
   return Buffer.from(`${JSON.stringify(packageJson, null, 2)}\n`);
 }
 
-function archiveEntries<F, A>(files: Map<string, PackedFile>, ctx: CommandContext<F, A>): ArchiveEntry[] {
+function archivedConfigVersion(data: Buffer, version: string): Buffer {
+  const text = data.toString('utf8');
+  const document = parseDocument(text);
+  document.set('version', version);
+  return Buffer.from(document.toString());
+}
+
+function archiveEntries<F, A>(
+  files: Map<string, PackedFile>,
+  ctx: CommandContext<F, A>,
+  root: string,
+  configPath: string,
+  version: string,
+): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
+  const configName = relative(root, configPath).split(sep).join('/');
   let packageJson: { data: Buffer; mtime: Date } | null = null;
   for (const [name, file] of files) {
-    const data = readFileSync(file.path);
+    let data: Buffer = readFileSync(file.path);
+    if (name === configName) data = archivedConfigVersion(data, version);
     if (name === 'package.json') {
       packageJson = { data, mtime: file.mtime };
       continue;
     }
-    entries.push({ name, data, mtime: file.mtime });
+    entries.push({ name, data, mtime: file.mtime, ...(file.executable ? { executable: true } : {}) });
   }
   const data = packageJson ? archivedPackageJson(packageJson.data, ctx) : Buffer.from('{\n  "type": "module"\n}\n');
   entries.push({ name: 'package.json', data, mtime: packageJson?.mtime ?? new Date() });
@@ -223,7 +239,7 @@ export function publishCommand(product: ExtendProduct): Command {
 
       let tarball: Buffer;
       try {
-        tarball = createTarGzip(archiveEntries(files, ctx));
+        tarball = createTarGzip(archiveEntries(files, ctx, root, configPath, manifest.version));
       } catch (error) {
         ctx.diagnostic({
           severity: 'error',
@@ -265,6 +281,14 @@ export function publishCommand(product: ExtendProduct): Command {
 
       if (!context) return 1;
       const { apiUrl, token, namespace } = context;
+      let configSnapshot: string | null = null;
+      if (bumpedFrom) {
+        try {
+          configSnapshot = readFileSync(configPath, 'utf8');
+        } catch {
+          configSnapshot = null;
+        }
+      }
       const spinner = ctx.spinner({ text: `Uploading @${namespace}/${manifest.id}@${manifest.version}...` });
       spinner.start();
       const idempotencyKey = randomUUID();
@@ -316,16 +340,28 @@ export function publishCommand(product: ExtendProduct): Command {
         status,
         warnings: (body?.warnings ?? []).length,
       };
+      let versionFailed = false;
       if (bumpedFrom) {
         try {
-          writeConfigVersion(configPath, version);
-          ctx.log.info(`Updated "version" in ${configPath} to ${version}.`);
+          const current = readFileSync(configPath, 'utf8');
+          if (configSnapshot === null || current !== configSnapshot) {
+            ctx.diagnostic({
+              severity: 'warning',
+              code: 'W_PUBLISH_BUMP',
+              message: `Published ${version}, but ${configPath} changed while publishing, so we left it unchanged.`,
+            });
+            versionFailed = true;
+          } else {
+            writeConfigVersion(configPath, version);
+            ctx.log.info(`Updated "version" in ${configPath} to ${version}.`);
+          }
         } catch (error) {
           ctx.diagnostic({
-            severity: 'warning',
-            code: 'W_PUBLISH_BUMP',
+            severity: 'error',
+            code: 'E_PUBLISH_BUMP',
             message: `Published ${version}, but we couldn't update the version in ${configPath}: ${errorMessage(error)}`,
           });
+          versionFailed = true;
         }
       }
       const origin = new URL(apiUrl).origin;
@@ -374,7 +410,7 @@ export function publishCommand(product: ExtendProduct): Command {
       if (response.headers.get('idempotent-replayed')) {
         ctx.log.info('That upload replayed one that already finished, so nothing was published twice.');
       }
-      return 0;
+      return versionFailed ? 1 : 0;
     },
   });
 }

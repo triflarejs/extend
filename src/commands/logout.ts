@@ -2,7 +2,6 @@ import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, isValidToken, resolveApiUrl, MarketplaceError } from '../api.ts';
 import { clearCredentials, readCredentials } from '../credentials.ts';
-import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
 function errorMessage(error: unknown): string {
@@ -10,14 +9,9 @@ function errorMessage(error: unknown): string {
 }
 
 export function logoutCommand(product: ExtendProduct): Command {
-  const remote = remoteFlags();
   return defineCommand({
     name: 'logout',
     description: 'Sign out on this machine',
-    flags: {
-      api: remote.api,
-      token: remote.token,
-    },
     run: async (ctx) => {
       let credentials;
       try {
@@ -33,9 +27,7 @@ export function logoutCommand(product: ExtendProduct): Command {
 
       let apiUrl: string;
       try {
-        apiUrl = credentials.apiUrl
-          ? resolveApiUrl(product, credentials.apiUrl)
-          : resolveApiUrl(product, ctx.flags.api);
+        apiUrl = resolveApiUrl(product, credentials.apiUrl ?? null);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_LOGOUT_URL', message: errorMessage(error) });
         return 1;
@@ -48,12 +40,30 @@ export function logoutCommand(product: ExtendProduct): Command {
         } catch (error) {
           if (!(error instanceof MarketplaceError && error.status === 401)) {
             ctx.diagnostic({
-              severity: 'warning',
-              code: 'W_LOGOUT_API',
-              message: `We couldn't end the sign-in on the server: ${errorMessage(error)}`,
+              severity: 'error',
+              code: 'E_LOGOUT_API',
+              message: `We couldn't end the sign-in on the server: ${errorMessage(error)}. Your saved sign-in is still on this machine; run 'extend logout' again to retry.`,
             });
+            return 1;
           }
         }
+      }
+
+      let current;
+      try {
+        current = readCredentials(product);
+      } catch {
+        current = null;
+      }
+      if (
+        current &&
+        (current.token !== credentials.token ||
+          current.kind !== credentials.kind ||
+          current.apiUrl !== credentials.apiUrl ||
+          current.issuedAt !== credentials.issuedAt)
+      ) {
+        ctx.log.info('A newer sign-in was saved while signing out, so the new sign-in was kept.');
+        return 0;
       }
 
       clearCredentials(product);

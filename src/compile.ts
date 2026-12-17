@@ -1,7 +1,8 @@
-import type { ExtendProduct, Project, ProjectConfig, ProjectModule } from './types.ts';
+import type { ExtendProduct, ExtensionConfig, Project, ProjectConfig, ProjectModule } from './types.ts';
 import { parseFunctionSource } from './function-source.ts';
 import { LocatedError } from './issues.ts';
 import { locateFunction } from './locate-source.ts';
+import { topLevelDeclarations } from './free-vars.ts';
 import { resolve } from 'node:path';
 
 export const BLOCK_TYPES: Record<string, string> = {
@@ -175,6 +176,7 @@ function markStringContentLines(text: string): boolean[] {
   let prev = 'code';
   let quote = '';
   let braceDepth = 0;
+  const templates: { state: string; braceDepth: number }[] = [];
 
   for (let i = 0; i < lines.length; i++) {
     if (state === 'template' || state === 'comment' || state === 'string') {
@@ -198,7 +200,7 @@ function markStringContentLines(text: string): boolean[] {
           state = 'string';
           j += 1;
         } else if (c === '`') {
-          prev = state;
+          templates.push({ state, braceDepth });
           state = 'template';
           j += 1;
         } else if (state === 'expr' && c === '{') {
@@ -236,7 +238,9 @@ function markStringContentLines(text: string): boolean[] {
       if (c === '\\') {
         j += 2;
       } else if (c === '`') {
-        state = prev;
+        const outer = templates.pop();
+        state = outer?.state ?? 'code';
+        braceDepth = outer?.braceDepth ?? 0;
         j += 1;
       } else if (c === '$' && next === '{') {
         state = 'expr';
@@ -393,6 +397,7 @@ function renderMethod(
   descriptor: string,
   root: string,
   entryFile: string | null,
+  className: string,
 ): string {
   const parsed = parseFunctionSource(handler.toString());
   if (!parsed) {
@@ -405,8 +410,14 @@ function renderMethod(
   const head = `    ${parsed.async ? 'async ' : ''}${methodName(name)}(${parsed.params}) {`;
   const source = parsed.expressionBody ? `return ${parsed.body};` : parsed.body;
   const body = dedent(source).trim();
-  if (!body) return `${head}\n    }`;
-  return `${head}\n${indentCode(body, 3)}\n    }`;
+  const binding = parsed.selfBinding
+    ? `${INDENT.repeat(3)}const ${parsed.selfBinding} = ${className}.prototype[${JSON.stringify(name)}];`
+    : null;
+  if (!body) return `${head}\n${binding ? `${binding}\n` : ''}    }`;
+  const lines = [head];
+  if (binding) lines.push(binding);
+  lines.push(indentCode(body, 3), '    }');
+  return lines.join('\n');
 }
 
 function collectMethods(
@@ -417,7 +428,8 @@ function collectMethods(
   for (const [name, fn] of Object.entries(mod.methods ?? {})) {
     if (typeof fn === 'function') methods.set(name, { fn, descriptor: `method "${name}"` });
   }
-  for (const block of config.blocks ?? []) {
+  if (!Array.isArray(config.blocks)) return methods;
+  for (const block of config.blocks) {
     if (typeof block !== 'object' || block === null) continue;
     if (block.blockType === 'label') continue;
     if (typeof block.opcode !== 'string') continue;
@@ -433,14 +445,18 @@ export function emittedMethodNames(config: ProjectConfig, mod: ProjectModule): S
   return new Set(collectMethods(config, mod).keys());
 }
 
+export function extensionClassName(ext: ExtensionConfig): string {
+  const derived = pascalCase(ext.id || 'Extension') + 'Extension';
+  const rawClassName = ext.className || derived;
+  return validIdentifier(rawClassName) ? rawClassName : `_${pascalCase(rawClassName)}`;
+}
+
 export function compileExtension(project: Project, product: ExtendProduct): string {
   const { config, module: mod } = project;
   const ext = config.extension ?? {};
   const fallback = product.branding.colors?.primary;
   const fallbackColor = typeof fallback === 'string' ? fallback : (product.manifest.theme.accent ?? '#E8590C');
-  const derived = pascalCase(ext.id || 'Extension') + 'Extension';
-  const rawClassName = ext.className || derived;
-  const className = validIdentifier(rawClassName) ? rawClassName : `_${pascalCase(rawClassName)}`;
+  const className = extensionClassName(ext);
 
   const info: Record<string, unknown> = {
     id: ext.id,
@@ -466,6 +482,16 @@ export function compileExtension(project: Project, product: ExtendProduct): stri
     );
   }
   const setup = dedent(rawSetup.trim());
+  const setupDeclarations = setup ? topLevelDeclarations(setup) : new Set<string>();
+  if (setupDeclarations.has('Scratch')) {
+    throw new Error('The setup code declares "Scratch", which conflicts with the extension wrapper.');
+  }
+  if (className === 'Scratch') {
+    throw new Error('extension.className "Scratch" conflicts with the extension wrapper.');
+  }
+  if (setupDeclarations.has(className)) {
+    throw new Error(`extension.className "${className}" conflicts with a declaration in setup.`);
+  }
   const lines = ['(function (Scratch) {', '  "use strict";'];
   if (ext.isUnsandboxed) {
     lines.push(
@@ -480,7 +506,7 @@ export function compileExtension(project: Project, product: ExtendProduct): stri
   lines.push(...emitFields(info, 4));
   lines.push('      };', '    }');
   const methods = [...collectMethods(config, mod)]
-    .map(([name, { fn, descriptor }]) => renderMethod(name, fn, descriptor, project.root, entryFile))
+    .map(([name, { fn, descriptor }]) => renderMethod(name, fn, descriptor, project.root, entryFile, className))
     .join('\n\n');
   lines.push('', methods, '  }', '', `  Scratch.extensions.register(new ${className}());`, '})(Scratch);');
   return lines.join('\n') + '\n';

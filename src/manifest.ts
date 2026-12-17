@@ -4,16 +4,26 @@ import { EXTENSION_ID_PATTERN } from './validate.ts';
 import type { Manifest, ProjectConfig } from './types.ts';
 
 const SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SEMVER_PARTS =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+function parseSemver(version: string): RegExpExecArray | null {
+  const match = SEMVER_PATTERN.exec(version);
+  if (!match) return null;
+  const prerelease = match[4];
+  if (prerelease) {
+    for (const identifier of prerelease.split('.')) {
+      if (/^\d+$/.test(identifier) && identifier.length > 1 && identifier.startsWith('0')) return null;
+    }
+  }
+  return match;
+}
 
 export const BUMP_KINDS = ['patch', 'minor', 'major'] as const;
 export type BumpKind = (typeof BUMP_KINDS)[number];
 
 export function bumpVersion(version: string, kind: BumpKind): string | null {
-  const match = SEMVER_PARTS.exec(version);
+  const match = parseSemver(version);
   if (!match) return null;
   let major = Number(match[1]);
   let minor = Number(match[2]);
@@ -58,7 +68,7 @@ export function manifestFromProject(config: ProjectConfig): {
   if (typeof id !== 'string' || !EXTENSION_ID_PATTERN.test(id)) {
     errors.push('"extension.id" must be lowercase letters and digits, at most 64 characters.');
   }
-  if (typeof config.version !== 'string' || !SEMVER_PATTERN.test(config.version)) {
+  if (typeof config.version !== 'string' || !parseSemver(config.version)) {
     errors.push('Set "version" to a SemVer version such as 1.2.0.');
   }
   if (config.license !== undefined && (typeof config.license !== 'string' || config.license.trim() === '')) {
@@ -68,6 +78,9 @@ export function manifestFromProject(config: ProjectConfig): {
     if (config[field] !== undefined && typeof config[field] !== 'string') {
       errors.push(`"${field}" must be text when you set it.`);
     }
+  }
+  if (extension.name !== undefined && typeof extension.name !== 'string') {
+    errors.push('"extension.name" must be text when you set it.');
   }
   if (extension.isUnsandboxed !== undefined && typeof extension.isUnsandboxed !== 'boolean') {
     errors.push('"extension.isUnsandboxed" must be true or false.');
@@ -79,11 +92,13 @@ export function manifestFromProject(config: ProjectConfig): {
   }
 
   if (errors.length > 0) return { errors, manifest: null };
+  const configName = typeof config.name === 'string' ? config.name : undefined;
+  const extensionName = typeof extension.name === 'string' ? extension.name : undefined;
   return {
     errors,
     manifest: {
       id: id as string,
-      name: config.name ?? extension.name ?? (id as string),
+      name: configName ?? extensionName ?? (id as string),
       version: config.version as string,
       license: config.license ?? 'MIT',
       description: config.description ?? '',

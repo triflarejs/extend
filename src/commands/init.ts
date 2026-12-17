@@ -144,8 +144,19 @@ export function initCommand(product: ExtendProduct): Command {
         return 1;
       }
       const conflicts: string[] = [];
+      const nonRegular: string[] = [];
       for (const rel of Object.keys(templates)) {
-        if (existsSync(join(dir, rel)) && !force) conflicts.push(rel);
+        const destination = join(dir, rel);
+        if (!existsSync(destination)) continue;
+        let stats;
+        try {
+          stats = lstatSync(destination);
+        } catch {
+          nonRegular.push(rel);
+          continue;
+        }
+        if (!stats.isFile()) nonRegular.push(rel);
+        else if (!force) conflicts.push(rel);
       }
       const blockedParents = new Set<string>();
       for (const rel of Object.keys(templates)) {
@@ -153,7 +164,14 @@ export function initCommand(product: ExtendProduct): Command {
           if (existsSync(parent) && !statSync(parent).isDirectory()) blockedParents.add(parent);
         }
       }
-      if (conflicts.length > 0 || blockedParents.size > 0) {
+      if (conflicts.length > 0 || nonRegular.length > 0 || blockedParents.size > 0) {
+        for (const rel of nonRegular) {
+          ctx.diagnostic({
+            severity: 'error',
+            code: 'E_INIT_CONFLICT',
+            message: `We can't use ${relative(process.cwd(), resolve(dir, rel))} because it's not a regular file.`,
+          });
+        }
         for (const rel of conflicts) {
           ctx.diagnostic({
             severity: 'error',

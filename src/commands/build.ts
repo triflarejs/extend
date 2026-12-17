@@ -15,6 +15,7 @@ import type { BuildProductResult, ExtendProduct, Issue, ProjectConfig } from '..
 export interface BuildCallbacks {
   onStart?: (config: ProjectConfig) => void;
   onHook?: (phase: 'before' | 'after', command: string) => void;
+  json?: boolean;
 }
 
 function configIssue(locator: ConfigLocations, message: string, path: (string | number)[]): Issue {
@@ -65,7 +66,7 @@ export async function buildProduct(
 
   for (const [index, command] of hooks.before.entries()) {
     callbacks.onHook?.('before', command);
-    const failure = await runBuildHook('before', command, { root });
+    const failure = await runBuildHook('before', command, { root, json: callbacks.json === true });
     if (failure) {
       const item = configIssue(locator, failure, ['build', 'before', index]);
       return { ok: false, errors: [item.message], warnings: [], errorIssues: [item], warningIssues: [], project: null };
@@ -100,12 +101,28 @@ export async function buildProduct(
       project: result.project,
     };
   }
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, compiled, 'utf8');
+  try {
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(output, compiled, 'utf8');
+  } catch (error) {
+    const item = issue(`We couldn't write ${output}: ${error instanceof Error ? error.message : String(error)}`);
+    return {
+      ok: false,
+      errors: [item.message],
+      warnings: [],
+      errorIssues: [item],
+      warningIssues: [],
+      project: result.project,
+    };
+  }
 
   for (const [index, command] of hooks.after.entries()) {
     callbacks.onHook?.('after', command);
-    const failure = await runBuildHook('after', command, { root: projectRoot, output });
+    const failure = await runBuildHook('after', command, {
+      root: projectRoot,
+      output,
+      json: callbacks.json === true,
+    });
     if (failure) {
       const item = configIssue(locator, failure, ['build', 'after', index]);
       return {
@@ -165,6 +182,7 @@ export function buildCommand(product: ExtendProduct): Command {
       const spinner = ctx.spinner({ text: 'Building your extension...' });
       spinner.start();
       const result = await buildProduct(product, configPath, outOverride, {
+        json: ctx.mode === 'json',
         onStart: (config) =>
           spinner.text(`Getting ${config.extension?.name ?? config.name ?? 'your extension'} ready...`),
         onHook: (phase, command) => spinner.text(`Running the ${phase} build hook: ${command}`),

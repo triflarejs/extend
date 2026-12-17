@@ -22,6 +22,7 @@ export interface PackTarget {
 export interface PackedFile {
   path: string;
   mtime: Date;
+  executable?: boolean;
 }
 
 export interface CollectFilesResult {
@@ -152,17 +153,21 @@ export function collectFiles(
     if (stats.isDirectory()) {
       if (visited.has(actual)) return;
       visited.add(actual);
-      let entries;
       try {
-        entries = readdirSync(actual, { withFileTypes: true });
-      } catch (error) {
-        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
-        return;
-      }
-      for (const entry of entries) {
-        if (EXCLUDED_DIRECTORIES.has(entry.name)) continue;
-        const childRel = relPath ? `${relPath}/${entry.name}` : entry.name;
-        walk(join(path, entry.name), childRel);
+        let entries;
+        try {
+          entries = readdirSync(actual, { withFileTypes: true });
+        } catch (error) {
+          errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+          return;
+        }
+        for (const entry of entries) {
+          if (EXCLUDED_DIRECTORIES.has(entry.name)) continue;
+          const childRel = relPath ? `${relPath}/${entry.name}` : entry.name;
+          walk(join(path, entry.name), childRel);
+        }
+      } finally {
+        visited.delete(actual);
       }
       return;
     }
@@ -176,7 +181,9 @@ export function collectFiles(
       return;
     }
     const name = relPath.split(sep).join('/');
-    if (!files.has(name)) files.set(name, { path: actual, mtime: stats.mtime });
+    if (!files.has(name)) {
+      files.set(name, { path: actual, mtime: stats.mtime, executable: (stats.mode & 0o111) !== 0 });
+    }
   };
 
   for (const target of targets) {

@@ -104,10 +104,11 @@ export function openCommand(product: ExtendProduct): Command {
         return 1;
       }
 
-      let namespace = ctx.flags.namespace ?? (credentials?.apiUrl === apiUrl ? credentials.namespace : undefined);
+      let namespace = ctx.flags.namespace;
       if (!namespace) {
-        const { token } = tokenFor(product, ctx.flags, apiUrl, credentials);
-        if (token) {
+        const { token, credentials: active } = tokenFor(product, ctx.flags, apiUrl, credentials);
+        namespace = active?.namespace;
+        if (!namespace && token) {
           try {
             namespace = (await whoami(apiUrl, token)).namespace;
           } catch (error) {

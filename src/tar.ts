@@ -26,12 +26,12 @@ function splitName(name: string): { prefix: string; base: string } {
   throw new Error(`The path "${name}" is too long for a tar archive.`);
 }
 
-function header(name: string, size: number, mtime: number): Buffer {
+function header(name: string, size: number, mtime: number, mode: number): Buffer {
   const { prefix, base } = splitName(name);
   const block = Buffer.alloc(BLOCK);
 
   block.write(base, 0, 100, 'utf8');
-  block.write(octal(FILE_MODE, 8), 100, 'ascii');
+  block.write(octal(mode, 8), 100, 'ascii');
   block.write(octal(0, 8), 108, 'ascii');
   block.write(octal(0, 8), 116, 'ascii');
   block.write(octal(size, 12), 124, 'ascii');
@@ -50,8 +50,8 @@ function header(name: string, size: number, mtime: number): Buffer {
 
 export function createTar(entries: ArchiveEntry[]): Buffer {
   const parts: Buffer[] = [];
-  for (const { name, data, mtime } of entries) {
-    parts.push(header(name, data.length, mtime.getTime()));
+  for (const { name, data, mtime, executable } of entries) {
+    parts.push(header(name, data.length, mtime.getTime(), executable ? 0o755 : FILE_MODE));
     parts.push(data);
     const remainder = data.length % BLOCK;
     if (remainder !== 0) parts.push(Buffer.alloc(BLOCK - remainder));

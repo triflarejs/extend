@@ -9,11 +9,12 @@ import {
   LABEL_BLOCK_KEYS,
   MENU_KEYS,
   emittedMethodNames,
+  extensionClassName,
   pascalCase,
   resolveSetup,
 } from './compile.ts';
 import { issueFromError, issue as makeIssue } from './issues.ts';
-import { locateFunction, type SourceMatch } from './locate-source.ts';
+import { createSourceIndex, locateFunction, type SourceIndex, type SourceMatch } from './locate-source.ts';
 import { loadProject } from './project.ts';
 import { RUNTIME_GLOBALS, handlerFreeVariables, programFreeVariables, topLevelDeclarations } from './free-vars.ts';
 import { loadConfigLocations, type ConfigPath, type ConfigLocations } from './yaml-locations.ts';
@@ -276,18 +277,23 @@ function validateReferences(
   { config, module: mod, root }: Project,
   entryFile: string | null,
 ): void {
+  const sourceIndex: SourceIndex = createSourceIndex(root, entryFile);
   let setupText = '';
   let setupSource: SourceMatch | undefined;
   try {
     setupText = resolveSetup(mod.setup);
-    setupSource = typeof mod.setup === 'function' ? locateFunction(mod.setup, root, entryFile) : undefined;
+    setupSource = typeof mod.setup === 'function' ? locateFunction(mod.setup, root, entryFile, sourceIndex) : undefined;
   } catch (error) {
     errors.error(`setup is not a string, function, or array: ${message(error)}`, undefined, setupSource);
   }
   const available = new Set<string>(RUNTIME_GLOBALS);
+  const setupDeclarations = new Set<string>();
   if (setupText.trim()) {
     try {
-      for (const name of topLevelDeclarations(setupText)) available.add(name);
+      for (const name of topLevelDeclarations(setupText)) {
+        setupDeclarations.add(name);
+        available.add(name);
+      }
       const missing = [...programFreeVariables(setupText)].filter((name) => !available.has(name));
       if (missing.length > 0) {
         errors.error(
@@ -299,6 +305,18 @@ function validateReferences(
     } catch (error) {
       errors.error(`setup could not be analyzed: ${message(error)}`, undefined, setupSource);
     }
+  }
+  if (setupDeclarations.has('Scratch')) {
+    errors.error('setup declares "Scratch", which conflicts with the extension wrapper', undefined, setupSource);
+  }
+  const className = extensionClassName(config.extension ?? {});
+  if (className === 'Scratch') {
+    errors.error('extension.className "Scratch" conflicts with the extension wrapper', ['extension', 'className']);
+  } else if (setupDeclarations.has(className)) {
+    errors.error(`extension.className "${className}" conflicts with a declaration in setup`, [
+      'extension',
+      'className',
+    ]);
   }
 
   const checkFreeVariables = (fn: unknown, label: string, source?: SourceMatch): void => {
@@ -326,13 +344,13 @@ function validateReferences(
     if (typeof block.opcode !== 'string') continue;
     const handler = mod.blocks[block.opcode];
     if (block.blockType === 'label' || typeof handler !== 'function') continue;
-    const source = locateFunction(handler, root, entryFile);
+    const source = locateFunction(handler, root, entryFile, sourceIndex);
     checkFreeVariables(handler, `Handler "${block.opcode}"`, source);
   }
 
   for (const [name, fn] of Object.entries(mod.methods ?? {})) {
     if (typeof fn !== 'function') continue;
-    const source = locateFunction(fn, root, entryFile);
+    const source = locateFunction(fn, root, entryFile, sourceIndex);
     checkFreeVariables(fn, `Method "${name}"`, source);
   }
 }

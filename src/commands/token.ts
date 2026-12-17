@@ -2,7 +2,6 @@ import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest } from '../api.ts';
 import { remoteContext } from '../remote.ts';
-import { logLayoutWidth } from '../layout.ts';
 import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
@@ -32,6 +31,14 @@ export function tokenCommand(product: ExtendProduct): Command {
       name: { type: 'string', description: 'Label for the new token' },
     },
     run: async (ctx) => {
+      if (ctx.mode === 'quiet') {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_TOKEN_QUIET',
+          message: 'Creating a token shows its one-time secret, so it cannot run with --quiet.',
+        });
+        return 1;
+      }
       if (ctx.args.action !== 'create') {
         ctx.diagnostic({
           severity: 'error',
@@ -92,7 +99,8 @@ export function tokenCommand(product: ExtendProduct): Command {
       }
 
       ctx.log.ok(`Created the token "${created.name}" (${created.scopes.join(', ')}).`);
-      ctx.log.info(ctx.box({ title: 'Token secret', content: [created.token], maxWidth: logLayoutWidth() }));
+      ctx.log.info('Token secret:');
+      ctx.log.info(created.token, { meta: { token: created.token, name: created.name, scopes: created.scopes } });
       ctx.log.warn('That secret is shown once. Store it somewhere safe, such as TRIFLARE_TOKEN in CI.');
       return 0;
     },

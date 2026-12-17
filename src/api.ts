@@ -99,6 +99,7 @@ export interface ApiRequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  redirect?: 'follow' | 'error' | 'manual';
 }
 
 export interface ApiResponse<T = unknown> {
@@ -108,12 +109,23 @@ export interface ApiResponse<T = unknown> {
   requestId: string | null;
 }
 
+function requestUrl(baseUrl: string, path: string): string {
+  const url = new URL(baseUrl);
+  const queryIndex = path.indexOf('?');
+  const pathname = queryIndex === -1 ? path : path.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : path.slice(queryIndex + 1);
+  const basePath = url.pathname.replace(/\/+$/, '');
+  url.pathname = `${basePath}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
+  if (queryIndex !== -1) url.search = query;
+  return url.toString();
+}
+
 export async function apiRequest<T = unknown>(
   baseUrl: string,
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<ApiResponse<T>> {
-  const { method = 'GET', token = null, body, headers = {}, timeoutMs = 30000 } = options;
+  const { method = 'GET', token = null, body, headers = {}, timeoutMs = 30000, redirect = 'error' } = options;
 
   const requestHeaders: Record<string, string> = { accept: 'application/json', ...headers };
   if (token) requestHeaders.authorization = `Bearer ${token}`;
@@ -127,9 +139,10 @@ export async function apiRequest<T = unknown>(
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    response = await fetch(requestUrl(baseUrl, path), {
       method,
       headers: requestHeaders,
+      redirect,
       ...(payload !== undefined && { body: payload }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -148,7 +161,13 @@ export async function apiRequest<T = unknown>(
       data = text === '' ? null : text;
     }
   } catch (error) {
-    if (response.ok && !(error instanceof SyntaxError)) {
+    if (response.ok) {
+      if (error instanceof SyntaxError) {
+        throw new MarketplaceError('The marketplace sent a response that is not valid JSON.', {
+          status: response.status,
+          requestId,
+        });
+      }
       throw transportError(baseUrl, error, timeoutMs);
     }
     data = null;

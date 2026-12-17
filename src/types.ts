@@ -143,6 +143,7 @@ export interface ArchiveEntry {
   name: string;
   data: Buffer;
   mtime: Date;
+  executable?: boolean;
 }
 
 export interface Credentials {

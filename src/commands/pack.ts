@@ -94,6 +94,7 @@ export function packCommand(product: ExtendProduct): Command {
             name,
             data: readFileSync(file.path),
             mtime: file.mtime,
+            ...(file.executable ? { executable: true } : {}),
           }));
       } catch (error) {
         spinner.fail('Pack failed.');
@@ -157,8 +158,18 @@ export function packCommand(product: ExtendProduct): Command {
         const data = createTarGzip(entries);
         archiveBytes = data.length;
         mkdirSync(dirname(targetOutput), { recursive: true });
-        writeFileSync(targetOutput, data);
+        if (overwrite) writeFileSync(targetOutput, data);
+        else writeFileSync(targetOutput, data, { flag: 'wx' });
       } catch (error) {
+        if (!overwrite && (error as NodeJS.ErrnoException).code === 'EEXIST') {
+          spinner.fail('Pack failed.');
+          ctx.diagnostic({
+            severity: 'error',
+            code: 'E_PACK_EXISTS',
+            message: `${display(targetOutput)} already exists. Run this again with --overwrite to replace it.`,
+          });
+          return 1;
+        }
         spinner.fail('Pack failed.');
         ctx.diagnostic({
           severity: 'error',
