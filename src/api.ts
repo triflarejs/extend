@@ -49,7 +49,13 @@ export function resolveApiUrl(
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
     throw new Error('The marketplace URL must use https, except for localhost.');
   }
-  return trimmed;
+  return parsed.href.replace(/\/+$/, '');
+}
+
+const TOKEN_PATTERN = /^[\x21-\x7e]+$/;
+
+export function isValidToken(value: string): boolean {
+  return TOKEN_PATTERN.test(value);
 }
 
 function fieldLines(problem: MarketplaceProblem): string[] {
@@ -185,8 +191,14 @@ export function tokenFor(
   credentials: Credentials | null = savedCredentials(product),
 ): TokenForResult {
   const fromFlag = values.token ?? process.env.TRIFLARE_TOKEN;
-  if (fromFlag) return { token: fromFlag, credentials: null };
+  if (fromFlag) {
+    if (!isValidToken(fromFlag)) throw new Error('The token is not valid.');
+    return { token: fromFlag, credentials: null };
+  }
   if (!credentials || credentials.apiUrl !== apiUrl) return { token: null, credentials };
+  if (typeof credentials.token !== 'string' || !isValidToken(credentials.token)) {
+    return { token: null, credentials };
+  }
   if (credentials.expiresAt && Date.parse(credentials.expiresAt) <= Date.now()) {
     return { token: null, credentials, expired: true };
   }

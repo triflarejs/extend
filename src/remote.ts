@@ -14,6 +14,12 @@ export interface RemoteContext {
   namespace: string;
 }
 
+const NAMESPACE_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+export function isValidNamespace(value: string): boolean {
+  return NAMESPACE_PATTERN.test(value);
+}
+
 export interface Whoami {
   namespace: string;
   displayName?: string;
@@ -43,6 +49,9 @@ export async function remoteContext(product: ExtendProduct, values: RemoteValues
   const { token, expired, credentials: active } = tokenFor(product, values, apiUrl, credentials);
   if (!token) throw new Error(signInMessage({ ...(expired !== undefined && { expired }), credentials }, apiUrl));
   const namespace = values.namespace ?? active?.namespace ?? (await whoami(apiUrl, token)).namespace;
+  if (typeof namespace !== 'string' || !isValidNamespace(namespace)) {
+    throw new Error(`"${String(namespace)}" isn't a valid namespace.`);
+  }
   return { apiUrl, token, namespace };
 }
 

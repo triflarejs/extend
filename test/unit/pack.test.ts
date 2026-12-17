@@ -1,13 +1,15 @@
 import { expect, test } from 'rstack/test';
 import { spawnSync } from 'node:child_process';
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -20,6 +22,15 @@ const cli = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
 
 function runCli(args: string[], cwd: string) {
   return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' });
+}
+
+function readFileWithStats(path: string) {
+  const fd = openSync(path, 'r');
+  try {
+    return { content: readFileSync(fd), stats: fstatSync(fd) };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function tmpProject(): string {
@@ -356,8 +367,7 @@ test('pack rejects an output hardlinked to a packed file even with --overwrite',
   const dir = tmpProject();
   try {
     const source = join(dir, 'src', 'index.js');
-    const before = readFileSync(source);
-    const stats = statSync(source);
+    const initial = readFileWithStats(source);
     const output = join(dir, 'share.tar.gz');
     linkSync(source, output);
     for (const flags of [[], ['--overwrite']]) {
@@ -365,12 +375,13 @@ test('pack rejects an output hardlinked to a packed file even with --overwrite',
       expect(result.status).toBe(1);
       expect(result.stderr).toMatch(/one of the files being packed/);
       expect(result.stderr).not.toMatch(/--overwrite/);
-      expect(readFileSync(source)).toEqual(before);
-      expect(readFileSync(output)).toEqual(before);
-      for (const path of [source, output]) {
-        const after = statSync(path);
-        expect(after.dev).toBe(stats.dev);
-        expect(after.ino).toBe(stats.ino);
+      const sourceAfter = readFileWithStats(source);
+      const outputAfter = readFileWithStats(output);
+      expect(sourceAfter.content).toEqual(initial.content);
+      expect(outputAfter.content).toEqual(initial.content);
+      for (const after of [sourceAfter, outputAfter]) {
+        expect(after.stats.dev).toBe(initial.stats.dev);
+        expect(after.stats.ino).toBe(initial.stats.ino);
       }
     }
   } finally {

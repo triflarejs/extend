@@ -1,6 +1,6 @@
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
-import { apiRequest, resolveApiUrl, MarketplaceError } from '../api.ts';
+import { apiRequest, isValidToken, resolveApiUrl, MarketplaceError } from '../api.ts';
 import { clearCredentials, readCredentials } from '../credentials.ts';
 import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
@@ -33,13 +33,15 @@ export function logoutCommand(product: ExtendProduct): Command {
 
       let apiUrl: string;
       try {
-        apiUrl = credentials.apiUrl ?? resolveApiUrl(product, ctx.flags.api);
+        apiUrl = credentials.apiUrl
+          ? resolveApiUrl(product, credentials.apiUrl)
+          : resolveApiUrl(product, ctx.flags.api);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_LOGOUT_URL', message: errorMessage(error) });
         return 1;
       }
 
-      if (credentials.token) {
+      if (typeof credentials.token === 'string' && isValidToken(credentials.token)) {
         const path = credentials.kind === 'token' ? '/tokens/current' : '/sessions/current';
         try {
           await apiRequest(apiUrl, path, { method: 'DELETE', token: credentials.token });

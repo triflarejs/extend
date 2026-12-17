@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync } from 'node:fs';
 import { parse } from 'espree';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import type { SourceLocation } from './types.ts';
@@ -15,6 +15,19 @@ interface SourceFile {
 export interface SourceMatch {
   location: SourceLocation;
   source: string;
+}
+
+function readRegularFile(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    if (!fstatSync(fd).isFile()) return undefined;
+    return readFileSync(fd, 'utf8');
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 function lineColumnAt(text: string, offset: number): { line: number; column: number } {
@@ -135,26 +148,20 @@ export function locateError(error: unknown, root: string, fallbackFile?: string)
     if (rel.startsWith(`..${sep}`) || rel === '..' || rel === '') {
       if (fallbackFile && resolved !== resolve(fallbackFile)) continue;
     }
-    let source: string;
-    try {
-      if (!existsSync(resolved) || !statSync(resolved).isFile()) continue;
-      source = readFileSync(resolved, 'utf8');
-    } catch {
-      continue;
-    }
+    const source = readRegularFile(resolved);
+    if (source === undefined) continue;
     return {
       location: { file: relative(root, resolved) || resolved, line, column, length: 1 },
       source,
     };
   }
-  if (fallbackFile && existsSync(fallbackFile)) {
-    try {
+  if (fallbackFile) {
+    const source = readRegularFile(fallbackFile);
+    if (source !== undefined) {
       return {
         location: { file: relative(root, fallbackFile) || fallbackFile, line: 1, column: 1, length: 1 },
-        source: readFileSync(fallbackFile, 'utf8'),
+        source,
       };
-    } catch {
-      return undefined;
     }
   }
   return undefined;

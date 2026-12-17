@@ -4,7 +4,7 @@ import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { resolveApiUrl, savedCredentials, tokenFor } from '../api.ts';
 import { readProjectConfig } from '../project.ts';
-import { extensionIdFrom, whoami } from '../remote.ts';
+import { extensionIdFrom, isValidNamespace, whoami } from '../remote.ts';
 import { configFlag, remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
@@ -22,6 +22,19 @@ export function extensionPageUrl(product: ExtendProduct, apiUrl: string, namespa
   return `${webOrigin(product, apiUrl)}/@${encodeURIComponent(namespace)}/${encodeURIComponent(id)}`;
 }
 
+function browserUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('The marketplace page URL is not valid.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('The marketplace page URL must use https.');
+  }
+  return parsed.href;
+}
+
 function openInBrowser(url: string): Promise<string | null> {
   let command: string;
   let args: string[];
@@ -29,8 +42,8 @@ function openInBrowser(url: string): Promise<string | null> {
     command = 'open';
     args = [url];
   } else if (process.platform === 'win32') {
-    command = 'cmd';
-    args = ['/c', 'start', '', url];
+    command = 'explorer.exe';
+    args = [url];
   } else {
     command = 'xdg-open';
     args = [url];
@@ -112,6 +125,14 @@ export function openCommand(product: ExtendProduct): Command {
         });
         return 1;
       }
+      if (!isValidNamespace(namespace)) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_OPEN_NAMESPACE',
+          message: `"${namespace}" isn't a valid namespace.`,
+        });
+        return 1;
+      }
 
       const url = extensionPageUrl(product, apiUrl, namespace, id);
       const meta = { url, namespace, id };
@@ -122,7 +143,14 @@ export function openCommand(product: ExtendProduct): Command {
         return 0;
       }
 
-      const failure = await openInBrowser(url);
+      let target: string;
+      try {
+        target = browserUrl(url);
+      } catch (error) {
+        ctx.diagnostic({ severity: 'error', code: 'E_OPEN_URL', message: errorMessage(error) });
+        return 1;
+      }
+      const failure = await openInBrowser(target);
       if (failure) {
         ctx.diagnostic({
           severity: 'warning',

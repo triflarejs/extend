@@ -1,6 +1,7 @@
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
-import { apiRequest, resolveApiUrl, savedCredentials, MarketplaceError } from '../api.ts';
+import { apiRequest, isValidToken, resolveApiUrl, savedCredentials, MarketplaceError } from '../api.ts';
+import { isValidNamespace } from '../remote.ts';
 import { writeCredentials } from '../credentials.ts';
 import { logLayoutWidth } from '../layout.ts';
 import { remoteFlags } from './flags.ts';
@@ -97,15 +98,34 @@ export function loginCommand(product: ExtendProduct): Command {
             timeoutMs: 15000,
           });
           const { token, user, session } = response.data;
+          const namespace = user?.namespace;
+          const expiresAt = session?.expiresAt ?? null;
+          const validExpiresAt =
+            expiresAt === null ||
+            (typeof expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(expiresAt));
+          if (
+            typeof token !== 'string' ||
+            !isValidToken(token) ||
+            typeof namespace !== 'string' ||
+            !isValidNamespace(namespace) ||
+            !validExpiresAt
+          ) {
+            ctx.diagnostic({
+              severity: 'error',
+              code: 'E_LOGIN_TOKEN',
+              message: 'The marketplace sent an invalid sign-in response. Nothing was saved.',
+            });
+            return 1;
+          }
           const path = writeCredentials(product, {
             apiUrl,
             token,
             kind: 'session',
-            namespace: user.namespace,
+            namespace,
             issuedAt: new Date().toISOString(),
-            expiresAt: session?.expiresAt ?? null,
+            expiresAt,
           });
-          ctx.log.ok(`Signed in as @${user.namespace} (${product.name}).`);
+          ctx.log.ok(`Signed in as @${namespace} (${product.name}).`);
           ctx.log.info(`Your sign-in is saved at ${path}.`);
           return 0;
         } catch (error) {
