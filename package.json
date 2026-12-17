@@ -1,6 +1,6 @@
 {
   "name": "@triflarejs/extend",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0",
   "description": "Build, test, and ship TurboWarp extensions.",
   "keywords": [
     "turbowarp",
