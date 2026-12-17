@@ -57,9 +57,9 @@ function snapshotDigests(
 }
 
 function mergeDigests(before: Map<string, string>, after: Map<string, string>): Map<string, string> {
-  const merged = new Map(after);
+  const merged = new Map<string, string>();
   for (const [path, digest] of before) {
-    if (after.has(path) && after.get(path) !== digest) merged.set(path, digest);
+    if (after.has(path)) merged.set(path, digest);
   }
   return merged;
 }
@@ -254,8 +254,20 @@ export function devCommand(product: ExtendProduct): Command {
       let shuttingDown = false;
       let activeChild: ChildProcess | null = null;
       let activeRebuild: Promise<void> | null = null;
-      const queuedPaths = new Set<string>();
+      const queuedPaths = new Map<string, string>();
       const timerPaths = new Set<string>();
+      const takeQueuedChange = (): string | undefined => {
+        for (const [path, recorded] of queuedPaths) {
+          const current = fileDigest(path);
+          if (current === null) continue;
+          if (recorded !== current || digests?.get(path) !== current) {
+            queuedPaths.clear();
+            return path;
+          }
+        }
+        queuedPaths.clear();
+        return undefined;
+      };
 
       const compileInProcess = async (): Promise<boolean> => {
         const before = snapshotDigests(root, skipDirectory, skipFile);
@@ -334,9 +346,7 @@ export function devCommand(product: ExtendProduct): Command {
         } finally {
           building = false;
           if (!shuttingDown && queuedPaths.size > 0) {
-            const paths = [...queuedPaths];
-            queuedPaths.clear();
-            const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
+            const changedPath = takeQueuedChange();
             if (changedPath !== undefined) {
               pending ??= relative(process.cwd(), changedPath);
               scheduleRebuild();
@@ -347,12 +357,15 @@ export function devCommand(product: ExtendProduct): Command {
 
       const stopWatching = watchTree(root, skipDirectory, skipFile, (path) => {
         if (shuttingDown) return;
-        if (digests?.get(path) === fileDigest(path)) return;
-        pending ??= relative(process.cwd(), path);
+        const digest = fileDigest(path);
         if (building) {
-          queuedPaths.add(path);
+          if (digest === null) return;
+          if (!queuedPaths.has(path)) queuedPaths.set(path, digest);
+          pending ??= relative(process.cwd(), path);
           return;
         }
+        if (digest !== null && digests?.get(path) === digest) return;
+        pending ??= relative(process.cwd(), path);
         timerPaths.add(path);
         if (timer) return;
         timer = setTimeout(() => {
@@ -383,9 +396,7 @@ export function devCommand(product: ExtendProduct): Command {
       })();
       let queuedChanged: string | null = null;
       if (queuedPaths.size > 0) {
-        const paths = [...queuedPaths];
-        queuedPaths.clear();
-        const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
+        const changedPath = takeQueuedChange();
         if (changedPath !== undefined) queuedChanged = changedPath;
       }
 

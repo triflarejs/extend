@@ -45,7 +45,7 @@ export function signInMessage(
 
 export async function remoteContext(product: ExtendProduct, values: RemoteValues): Promise<RemoteContext> {
   const credentials = savedCredentials(product);
-  const apiUrl = resolveApiUrl(product, values.api, credentials);
+  const apiUrl = resolveApiUrl(product, values.api, credentials, values.token);
   const { token, expired, credentials: active } = tokenFor(product, values, apiUrl, credentials);
   if (!token) throw new Error(signInMessage({ ...(expired !== undefined && { expired }), credentials }, apiUrl));
   const namespace = values.namespace ?? active?.namespace ?? (await whoami(apiUrl, token)).namespace;

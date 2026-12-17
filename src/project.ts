@@ -10,7 +10,12 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function readProjectConfig(configPath: string): ProjectConfig {
+export function parseProjectConfig(text: string): ProjectConfig {
+  const parsed: unknown = parse(text);
+  return (parsed ?? {}) as ProjectConfig;
+}
+
+export function readProjectConfigText(configPath: string): { text: string; config: ProjectConfig } {
   let text: string;
   try {
     text = readFileSync(configPath, 'utf8');
@@ -19,8 +24,11 @@ export function readProjectConfig(configPath: string): ProjectConfig {
       cause: error,
     });
   }
-  const parsed: unknown = parse(text);
-  return (parsed ?? {}) as ProjectConfig;
+  return { text, config: parseProjectConfig(text) };
+}
+
+export function readProjectConfig(configPath: string): ProjectConfig {
+  return readProjectConfigText(configPath).config;
 }
 
 export function resolveOutputPath(

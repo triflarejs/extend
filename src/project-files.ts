@@ -4,6 +4,7 @@ import type { ProjectConfig } from './types.ts';
 
 export const EXCLUDED_DIRECTORIES: Set<string> = new Set(['.git', 'node_modules']);
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'];
+const MAX_COLLECT_VISITS = 10000;
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -123,8 +124,17 @@ export function collectFiles(
   const errors: string[] = [];
   let visited = new Set<string>();
   let outputCollision = false;
+  let visits = 0;
+  let visitLimitReached = false;
 
   const walk = (path: string, relPath: string): void => {
+    if (visitLimitReached) return;
+    visits += 1;
+    if (visits > MAX_COLLECT_VISITS) {
+      visitLimitReached = true;
+      errors.push(`We can't pack ${display(root)} because it has too many entries or alias expansions.`);
+      return;
+    }
     let stats;
     let actual: string;
     try {

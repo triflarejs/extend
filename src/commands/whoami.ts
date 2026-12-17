@@ -29,7 +29,7 @@ export function whoamiCommand(product: ExtendProduct): Command {
       const credentials = savedCredentials(product);
       let apiUrl: string;
       try {
-        apiUrl = resolveApiUrl(product, ctx.flags.api, credentials);
+        apiUrl = resolveApiUrl(product, ctx.flags.api, credentials, ctx.flags.token);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_WHOAMI_URL', message: errorMessage(error) });
         return 1;

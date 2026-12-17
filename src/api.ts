@@ -33,8 +33,14 @@ export function resolveApiUrl(
   product: ApiProduct,
   flag: string | null | undefined,
   credentials?: CredentialsRef | null,
+  token?: string | null,
 ): string {
-  const url = flag ?? process.env.TRIFLARE_API ?? credentials?.apiUrl ?? product.marketplace?.apiUrl;
+  const explicitToken = Boolean(token || process.env.TRIFLARE_TOKEN);
+  const url =
+    flag ??
+    process.env.TRIFLARE_API ??
+    (explicitToken ? undefined : credentials?.apiUrl) ??
+    product.marketplace?.apiUrl;
   if (typeof url !== 'string' || url.trim() === '') {
     throw new Error("We don't know which marketplace to talk to. Pass --api or set TRIFLARE_API.");
   }

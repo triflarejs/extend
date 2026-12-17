@@ -47,7 +47,7 @@ export function loginCommand(product: ExtendProduct): Command {
       }
       let apiUrl: string;
       try {
-        apiUrl = resolveApiUrl(product, ctx.flags.api, savedCredentials(product));
+        apiUrl = resolveApiUrl(product, ctx.flags.api, savedCredentials(product), ctx.flags.token);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_LOGIN_URL', message: errorMessage(error) });
         return 1;

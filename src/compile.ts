@@ -163,7 +163,7 @@ export function resolveSetup(setup: unknown): string {
   if (typeof setup === 'function') {
     const parsed = parseFunctionSource(setup.toString());
     if (!parsed) throw new Error('Could not parse setup function');
-    return parsed.expressionBody ? `${parsed.body};` : parsed.body;
+    return parsed.expressionBody ? `(${parsed.body});` : parsed.body;
   }
   if (Array.isArray(setup)) return setup.map(resolveSetup).join('\n');
   throw new TypeError('"setup" export must be a string, function, or array of strings');

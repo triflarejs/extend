@@ -98,7 +98,7 @@ export function openCommand(product: ExtendProduct): Command {
       const credentials = savedCredentials(product);
       let apiUrl: string;
       try {
-        apiUrl = resolveApiUrl(product, ctx.flags.api, credentials);
+        apiUrl = resolveApiUrl(product, ctx.flags.api, credentials, ctx.flags.token);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_OPEN_URL', message: errorMessage(error) });
         return 1;
@@ -107,7 +107,7 @@ export function openCommand(product: ExtendProduct): Command {
       let namespace = ctx.flags.namespace;
       if (!namespace) {
         const { token, credentials: active } = tokenFor(product, ctx.flags, apiUrl, credentials);
-        namespace = active?.namespace;
+        namespace = active && active.apiUrl === apiUrl ? active.namespace : undefined;
         if (!namespace && token) {
           try {
             namespace = (await whoami(apiUrl, token)).namespace;

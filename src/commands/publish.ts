@@ -9,7 +9,7 @@ import { compileExtension } from '../compile.ts';
 import { readCredentials } from '../credentials.ts';
 import { BUMP_KINDS, bumpVersion, manifestFromProject, writeConfigVersion } from '../manifest.ts';
 import { issue, issueFromError, reportIssues } from '../issues.ts';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfigText } from '../project.ts';
 import { collectFiles, projectRoot, publishTargets, readPackSettings, type PackedFile } from '../project-files.ts';
 import { remoteContext, type RemoteContext } from '../remote.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
@@ -182,8 +182,11 @@ export function publishCommand(product: ExtendProduct): Command {
       const configPath = resolve(ctx.flags.config);
       let config;
       let settings;
+      let configSnapshot = '';
       try {
-        config = readProjectConfig(configPath);
+        const read = readProjectConfigText(configPath);
+        configSnapshot = read.text;
+        config = read.config;
         settings = readPackSettings(config);
       } catch (error) {
         ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_CONFIG', message: errorMessage(error) });
@@ -281,14 +284,6 @@ export function publishCommand(product: ExtendProduct): Command {
 
       if (!context) return 1;
       const { apiUrl, token, namespace } = context;
-      let configSnapshot: string | null = null;
-      if (bumpedFrom) {
-        try {
-          configSnapshot = readFileSync(configPath, 'utf8');
-        } catch {
-          configSnapshot = null;
-        }
-      }
       const spinner = ctx.spinner({ text: `Uploading @${namespace}/${manifest.id}@${manifest.version}...` });
       spinner.start();
       const idempotencyKey = randomUUID();
@@ -344,7 +339,7 @@ export function publishCommand(product: ExtendProduct): Command {
       if (bumpedFrom) {
         try {
           const current = readFileSync(configPath, 'utf8');
-          if (configSnapshot === null || current !== configSnapshot) {
+          if (current !== configSnapshot) {
             ctx.diagnostic({
               severity: 'warning',
               code: 'W_PUBLISH_BUMP',

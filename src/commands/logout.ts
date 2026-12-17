@@ -1,7 +1,7 @@
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, isValidToken, resolveApiUrl, MarketplaceError } from '../api.ts';
-import { clearCredentials, readCredentials } from '../credentials.ts';
+import { clearCredentialsIfUnchanged, readCredentials } from '../credentials.ts';
 import type { ExtendProduct } from '../types.ts';
 
 function errorMessage(error: unknown): string {
@@ -49,24 +49,22 @@ export function logoutCommand(product: ExtendProduct): Command {
         }
       }
 
-      let current;
+      let outcome: 'removed' | 'changed';
       try {
-        current = readCredentials(product);
-      } catch {
-        current = null;
+        outcome = clearCredentialsIfUnchanged(product, credentials);
+      } catch (error) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_LOGOUT_READ',
+          message: `We couldn't re-read your saved sign-in, so it was left on this machine: ${errorMessage(error)}`,
+        });
+        return 1;
       }
-      if (
-        current &&
-        (current.token !== credentials.token ||
-          current.kind !== credentials.kind ||
-          current.apiUrl !== credentials.apiUrl ||
-          current.issuedAt !== credentials.issuedAt)
-      ) {
+      if (outcome === 'changed') {
         ctx.log.info('A newer sign-in was saved while signing out, so the new sign-in was kept.');
         return 0;
       }
 
-      clearCredentials(product);
       ctx.log.ok('Signed out. The saved sign-in is gone from this machine.');
       return 0;
     },
