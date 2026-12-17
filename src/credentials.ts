@@ -33,7 +33,10 @@ function readProcessStart(pid: number | 'self'): string | null {
     const text = readFileSync(pid === 'self' ? '/proc/self/stat' : `/proc/${pid}/stat`, 'utf8');
     const close = text.lastIndexOf(')');
     if (close === -1) return null;
-    const start = text.slice(close + 1).trim().split(/\s+/)[19];
+    const start = text
+      .slice(close + 1)
+      .trim()
+      .split(/\s+/)[19];
     return start !== undefined && /^\d+$/.test(start) ? start : null;
   } catch {
     return null;
