@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ProjectConfig } from './types.ts';
 
@@ -136,110 +136,99 @@ export function collectFiles(
       errors.push(`We can't pack ${display(root)} because it has too many entries or alias expansions.`);
       return;
     }
-    let stats;
+    let descriptor: number | null = null;
+    let opened: ReturnType<typeof fstatSync> | null = null;
+    let openError: unknown = null;
+    try {
+      descriptor = openSync(path, 'r');
+      opened = fstatSync(descriptor);
+    } catch (error) {
+      openError = error;
+      if (descriptor !== null) {
+        closeSync(descriptor);
+        descriptor = null;
+      }
+    }
+
     let actual: string;
     try {
-      stats = lstatSync(path);
       actual = realpathSync(path);
     } catch (error) {
+      if (descriptor !== null) closeSync(descriptor);
       errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
       return;
     }
-
     if (!inside(realRoot, actual)) {
+      if (descriptor !== null) closeSync(descriptor);
       errors.push(`We can't pack ${display(path)} because it points outside ${display(root)}.`);
       return;
     }
     const destination = relative(realRoot, actual).split(sep);
-    if (destination.some((part) => EXCLUDED_DIRECTORIES.has(part))) return;
-    if (stats.isSymbolicLink()) {
-      try {
-        stats = statSync(actual);
-      } catch (error) {
-        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
-        return;
-      }
+    if (destination.some((part) => EXCLUDED_DIRECTORIES.has(part))) {
+      if (descriptor !== null) closeSync(descriptor);
+      return;
     }
 
-    if (stats.isDirectory()) {
-      if (visited.has(actual)) return;
-      visited.add(actual);
+    if (opened !== null && descriptor !== null && opened.isFile()) {
       try {
-        let entries;
+        let currentStats;
         try {
-          entries = readdirSync(actual, { withFileTypes: true });
+          currentStats = statSync(actual);
         } catch (error) {
           errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
           return;
         }
-        for (const entry of entries) {
-          if (EXCLUDED_DIRECTORIES.has(entry.name)) continue;
-          const childRel = relPath ? `${relPath}/${entry.name}` : entry.name;
-          walk(join(path, entry.name), childRel);
+        if (currentStats.dev !== opened.dev || currentStats.ino !== opened.ino) {
+          errors.push(`We couldn't read ${display(path)} because it changed while packing.`);
+          return;
         }
+        if (
+          actual === actualArchive ||
+          (archiveStats && opened.dev === archiveStats.dev && opened.ino === archiveStats.ino)
+        ) {
+          outputCollision = true;
+          return;
+        }
+        const name = relPath.split(sep).join('/');
+        if (files.has(name)) return;
+        let data: Buffer;
+        try {
+          data = readFileSync(descriptor);
+        } catch (error) {
+          errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+          return;
+        }
+        files.set(name, {
+          path: actual,
+          data,
+          mtime: opened.mtime,
+          executable: (opened.mode & 0o111) !== 0,
+        });
       } finally {
-        visited.delete(actual);
+        closeSync(descriptor);
       }
       return;
     }
+    if (descriptor !== null) closeSync(descriptor);
+    if (opened !== null && !opened.isDirectory()) return;
 
-    if (!stats.isFile()) return;
-    let descriptor: number;
+    if (visited.has(actual)) return;
+    visited.add(actual);
     try {
-      descriptor = openSync(path, 'r');
-    } catch (error) {
-      errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
-      return;
-    }
-    try {
-      const opened = fstatSync(descriptor);
-      if (!opened.isFile()) return;
-      let currentActual: string;
+      let entries;
       try {
-        currentActual = realpathSync(path);
+        entries = readdirSync(actual, { withFileTypes: true });
       } catch (error) {
-        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+        errors.push(`We couldn't read ${display(path)}: ${message(openError ?? error)}`);
         return;
       }
-      if (!inside(realRoot, currentActual)) {
-        errors.push(`We can't pack ${display(path)} because it points outside ${display(root)}.`);
-        return;
+      for (const entry of entries) {
+        if (EXCLUDED_DIRECTORIES.has(entry.name)) continue;
+        const childRel = relPath ? `${relPath}/${entry.name}` : entry.name;
+        walk(join(path, entry.name), childRel);
       }
-      let currentStats;
-      try {
-        currentStats = statSync(currentActual);
-      } catch (error) {
-        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
-        return;
-      }
-      if (currentStats.dev !== opened.dev || currentStats.ino !== opened.ino) {
-        errors.push(`We couldn't read ${display(path)} because it changed while packing.`);
-        return;
-      }
-      if (
-        currentActual === actualArchive ||
-        (archiveStats && opened.dev === archiveStats.dev && opened.ino === archiveStats.ino)
-      ) {
-        outputCollision = true;
-        return;
-      }
-      const name = relPath.split(sep).join('/');
-      if (files.has(name)) return;
-      let data: Buffer;
-      try {
-        data = readFileSync(descriptor);
-      } catch (error) {
-        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
-        return;
-      }
-      files.set(name, {
-        path: currentActual,
-        data,
-        mtime: opened.mtime,
-        executable: (opened.mode & 0o111) !== 0,
-      });
     } finally {
-      closeSync(descriptor);
+      visited.delete(actual);
     }
   };
 

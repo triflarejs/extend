@@ -138,7 +138,8 @@ export function loginCommand(product: ExtendProduct): Command {
               } else {
                 try {
                   recordPendingRevocation(product, { apiUrl, token, kind: 'session' });
-                  cleanup = "We couldn't end the new sign-in on the server, so this machine saved it for a later 'extend logout' retry.";
+                  cleanup =
+                    "We couldn't end the new sign-in on the server, so this machine saved it for a later 'extend logout' retry.";
                 } catch (pendingError) {
                   cleanup = `We couldn't end the new sign-in on the server, and we couldn't save a retry record: ${errorMessage(pendingError)}`;
                 }

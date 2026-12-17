@@ -16,7 +16,7 @@ import { riskyPatternWarnings } from '../risky-patterns.ts';
 import { createTarGzip } from '../tar.ts';
 import { validateProject } from '../validate.ts';
 import { configFlag, remoteFlags } from './flags.ts';
-import type { ArchiveEntry, ExtendProduct, Manifest, Project } from '../types.ts';
+import type { ArchiveEntry, ExtendProduct, Project } from '../types.ts';
 
 const RETRY_DELAY_MS = 1000;
 
@@ -76,11 +76,7 @@ function sameFileSnapshot(left: Map<string, PackedFile>, right: Map<string, Pack
   if (left.size !== right.size) return false;
   for (const [name, file] of left) {
     const other = right.get(name);
-    if (
-      !other ||
-      !file.data.equals(other.data) ||
-      Boolean(file.executable) !== Boolean(other.executable)
-    ) {
+    if (!other || !file.data.equals(other.data) || Boolean(file.executable) !== Boolean(other.executable)) {
       return false;
     }
   }
@@ -208,8 +204,7 @@ export function publishCommand(product: ExtendProduct): Command {
         return 1;
       }
 
-      let manifestConfig = config;
-      let bumpedFrom: string | null = null;
+      let earlyManifestConfig = config;
       if (ctx.flags.bump) {
         const next = typeof config.version === 'string' ? bumpVersion(config.version, ctx.flags.bump) : null;
         if (!next) {
@@ -220,21 +215,16 @@ export function publishCommand(product: ExtendProduct): Command {
           });
           return 1;
         }
-        bumpedFrom = config.version as string;
-        manifestConfig = { ...config, version: next };
+        earlyManifestConfig = { ...config, version: next };
       }
 
-      let manifest: Manifest;
-      {
-        const checked = manifestFromProject(manifestConfig);
-        if (checked.errors.length > 0 || !checked.manifest) {
-          ctx.log.error("We can't publish this project yet. Here's what we noticed:");
-          for (const message of checked.errors) {
-            ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_MANIFEST', message });
-          }
-          return 1;
+      const earlyManifest = manifestFromProject(earlyManifestConfig);
+      if (earlyManifest.errors.length > 0 || !earlyManifest.manifest) {
+        ctx.log.error("We can't publish this project yet. Here's what we noticed:");
+        for (const message of earlyManifest.errors) {
+          ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_MANIFEST', message });
         }
-        manifest = checked.manifest;
+        return 1;
       }
 
       let context: RemoteContext | null = null;
@@ -276,7 +266,8 @@ export function publishCommand(product: ExtendProduct): Command {
         ctx.diagnostic({
           severity: 'error',
           code: 'E_PUBLISH_CHANGED',
-          message: 'Your config file changed while we were checking the project, so nothing was uploaded. Run publish again.',
+          message:
+            'Your config file changed while we were checking the project, so nothing was uploaded. Run publish again.',
         });
         return 1;
       }
@@ -293,15 +284,18 @@ export function publishCommand(product: ExtendProduct): Command {
         ctx.diagnostic({
           severity: 'error',
           code: 'E_PUBLISH_CHANGED',
-          message: 'Your project files changed while we were checking them, so nothing was uploaded. Run publish again.',
+          message:
+            'Your project files changed while we were checking them, so nothing was uploaded. Run publish again.',
         });
         return 1;
       }
       const files = afterResult.files;
 
       const validatedConfig = project.config;
+      let nextVersion: string | null = null;
       if (ctx.flags.bump) {
-        const next = typeof validatedConfig.version === 'string' ? bumpVersion(validatedConfig.version, ctx.flags.bump) : null;
+        const next =
+          typeof validatedConfig.version === 'string' ? bumpVersion(validatedConfig.version, ctx.flags.bump) : null;
         if (!next) {
           ctx.diagnostic({
             severity: 'error',
@@ -310,12 +304,10 @@ export function publishCommand(product: ExtendProduct): Command {
           });
           return 1;
         }
-        bumpedFrom = validatedConfig.version as string;
-        manifestConfig = { ...validatedConfig, version: next };
-      } else {
-        bumpedFrom = null;
-        manifestConfig = validatedConfig;
+        nextVersion = next;
       }
+      const bumpedFrom: string | null = nextVersion === null ? null : (validatedConfig.version as string);
+      const manifestConfig = nextVersion === null ? validatedConfig : { ...validatedConfig, version: nextVersion };
       const validatedManifest = manifestFromProject(manifestConfig);
       if (validatedManifest.errors.length > 0 || !validatedManifest.manifest) {
         ctx.log.error("We can't publish this project yet. Here's what we noticed:");
@@ -324,7 +316,7 @@ export function publishCommand(product: ExtendProduct): Command {
         }
         return 1;
       }
-      manifest = validatedManifest.manifest;
+      const manifest = validatedManifest.manifest;
 
       let tarball: Buffer;
       try {

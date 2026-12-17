@@ -104,7 +104,7 @@ export function logoutCommand(product: ExtendProduct): Command {
         updatePendingRevocations(product, (current) => {
           const remaining = current.filter((entry) => {
             if (!isValidToken(entry.token)) return false;
-            let apiUrl = entry.apiUrl;
+            let apiUrl: string;
             try {
               apiUrl = resolveApiUrl(product, entry.apiUrl);
             } catch {
