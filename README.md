@@ -1,6 +1,6 @@
 <div align="center">
 
-<p><img src="./assets/icon.svg" alt="Triflare Extend" width="96" height="96"></p>
+<p><img src="https://github.com/triflarejs/extend/raw/refs/heads/alpha/assets/icon.svg" alt="Triflare Extend" width="96" height="96"></p>
 
 # Triflare Extend
 

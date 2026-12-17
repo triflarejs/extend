@@ -77,9 +77,5 @@
     "espree": "^11.2.0",
     "globals": "^17.15.0",
     "yaml": "^2.9.1"
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true
   }
 }
