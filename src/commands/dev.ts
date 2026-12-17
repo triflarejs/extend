@@ -261,13 +261,10 @@ export function devCommand(product: ExtendProduct): Command {
       let timer: ReturnType<typeof setTimeout> | null = null;
       let pending: string | null = null;
       let building = false;
-      let queued = false;
+      const queuedPaths = new Set<string>();
 
       async function rebuild(): Promise<void> {
-        if (building) {
-          queued = true;
-          return;
-        }
+        if (building) return;
         building = true;
         const changed = pending;
         pending = null;
@@ -276,9 +273,14 @@ export function devCommand(product: ExtendProduct): Command {
           await compile();
         } finally {
           building = false;
-          if (queued) {
-            queued = false;
-            void rebuild();
+          if (queuedPaths.size > 0) {
+            const paths = [...queuedPaths];
+            queuedPaths.clear();
+            const changedPath = paths.find((path) => digests?.get(path) !== fileDigest(path));
+            if (changedPath !== undefined) {
+              pending ??= relative(process.cwd(), changedPath);
+              void rebuild();
+            }
           }
         }
       }
@@ -286,6 +288,10 @@ export function devCommand(product: ExtendProduct): Command {
       const stopWatching = watchTree(root, skipDirectory, skipFile, (path) => {
         if (digests?.get(path) === fileDigest(path)) return;
         pending ??= relative(process.cwd(), path);
+        if (building) {
+          queuedPaths.add(path);
+          return;
+        }
         if (timer) return;
         timer = setTimeout(() => {
           timer = null;
