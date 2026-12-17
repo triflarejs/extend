@@ -1,42 +1,76 @@
 <div align="center">
 
-<!-- Drop an `assets/icon.svg` into the repository and uncomment the line below. -->
-<!-- <p><img src="./assets/icon.svg" alt="{{title}}" width="96" height="96"></p> -->
+<p><img src="https://github.com/triflarejs/extend/raw/refs/heads/alpha/assets/icon.svg" alt="Triflare Extend" width="96" height="96"></p>
 
-# {{title}}
+# Triflare Extend
 
-![](https://img.shields.io/github/v/release/{{owner}}/{{slug}})
-![](https://img.shields.io/github/issues/{{owner}}/{{slug}})
-![](https://img.shields.io/github/issues-pr/{{owner}}/{{slug}})
-![](https://github.com/{{owner}}/{{slug}}/actions/workflows/ci.yml/badge.svg)
+![](https://img.shields.io/github/v/release/triflarejs/extend)
+![](https://img.shields.io/github/issues/triflarejs/extend)
+![](https://img.shields.io/github/issues-pr/triflarejs/extend)
+![](https://github.com/triflarejs/extend/actions/workflows/ci.yml/badge.svg)
 
-_{{description}}_
+_Build, test, and ship TurboWarp extensions._
 
 </div>
 
 ## Why
 
-<!-- Two or three sentences: the problem, who has it, and what this package changes for them. -->
+Large JavaScript projects are usually multiple files. TurboWarp extensions should be the same, but they aren't.
 
 ## Features
 
-- **Feature:** What it gives the reader, in one line.
-- **Feature:** What it gives the reader, in one line.
-- **Feature:** What it gives the reader, in one line.
+- **Use modules to build extensions:** With Triflare Extend, you can use JavaScript modules to build your TurboWarp extension, instead of keeping your entire codebase in one file.
+- **For larger projects:** The larger your project gets, the harder it gets to maintain because it's all in one file. Triflare Extend builds your extension from multiple files instead.
+- **Feature parity:** Triflare Extend has the same features as TurboWarp's vanilla extension system, including the development server.
+- **Was it built with Extend?** Extensions built with Triflare Extend are almost identical to extensions that weren't.
 
 ## Install
 
 ```sh
-npm install {{name}}
+npm install -g @triflarejs/extend
 ```
 
 ## Usage
 
-```ts
-import { greet } from '{{name}}';
+Run `extend` with no command to see help. Run `extend build` to build your extension.
 
-console.log(greet('world'));
+```sh
+$ extend init
+> Creating your extension project
+* Created
+  -------------------
+  extend.yml
+  package.json
+  README.md
+  src/index.js
+  src/blocks/hello.js
++ All set! Your new project is ready in /path/to/project.
+
+$ extend build
++ Done! Your extension is ready at /path/to/project/dist/extension.js.
+  1 file · 0 errors · 0 warnings
+
+$ extend pack
++ Done! Your project is ready to share at /path/to/project/dist/my-extension.tar.gz.
+  5 files · 0 errors · 0 warnings
 ```
+
+Helpful options:
+
+- `extend publish --bump patch` (or `minor` / `major`) bumps `version` in `extend.yml` after a successful publish.
+- `extend validate --strict` makes warnings fail the check.
+- `extend doctor --remote` also checks the namespace, extension, and version on the marketplace.
+- `extend pack --dry-run` lists the files and sizes without writing an archive.
+- `extend open` opens the extension page on the marketplace; add `--print` to print the link only.
+
+Global flags:
+
+- `--help` shows every command; `extend <command> --help` shows one command.
+- `--json` emits NDJSON events for scripts and tools. Logs and summaries include a `meta` object with
+  structured data such as the published version, file list, or check results.
+- `--quiet` shows only warnings and errors.
+- `--verbose` adds debug details.
+- `--no-color` turns off terminal colors.
 
 ## Compatibility
 
@@ -47,11 +81,9 @@ console.log(greet('world'));
 | Bun      | Not supported |
 | CommonJS | Not supported |
 
-The package is ESM only. Types ship with the package.
-
 ## Part of Triflare
 
-{{title}} is part of [Triflare](https://github.com/triflarejs), building TypeScript tools for developers. See the [other products](https://github.com/triflarejs).
+Triflare Extend is part of [Triflare](https://github.com/triflarejs), building TypeScript tools for developers. See the [other products](https://github.com/triflarejs).
 
 ## Contributing
 

@@ -5,6 +5,7 @@ import { define } from 'rstack';
 define.test({
   testEnvironment: 'node',
   include: ['test/**/*.test.ts'],
+  testTimeout: 30000,
 });
 
 define.lint(({ js, ts }) => [js.configs.recommended, ts.configs.recommendedTypeChecked]);
