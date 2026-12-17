@@ -1,16 +1,23 @@
 {
-  "name": "{{name}}",
+  "name": "@triflarejs/extend",
   "version": "0.0.0",
-  "description": "{{description}}",
+  "description": "Build, test, and ship TurboWarp extensions.",
   "keywords": [
+    "turbowarp",
+    "turbowarp-extension",
+    "scratch",
+    "scratch-extension",
+    "compiler",
+    "bundler",
+    "extend",
+    "build-tool",
     "typescript",
     "node",
-    "library",
     "esm"
   ],
   "repository": {
     "type": "git",
-    "url": "{{repo_url}}.git"
+    "url": "https://github.com/triflarejs/extend.git"
   },
   "license": "Apache-2.0",
   "author": "Triflare",
@@ -25,10 +32,15 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./types/*": "./types/*",
+    "./schema/extend.json": "./schema/extend.json",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "product.yml",
+    "schema",
+    "types",
     "README.md",
     "LICENSE"
   ],
@@ -45,7 +57,6 @@
   },
   "devDependencies": {
     "@semantic-release/changelog": "^8.0.0",
-    "@semantic-release/git": "^12.0.0",
     "@semantic-release/github": "^13.0.0",
     "@types/node": "^26.6.12",
     "rstack": "^0.10.2",
@@ -54,5 +65,20 @@
   },
   "overrides": {
     "@rstackjs/cli-win32-ia32-msvc": "0.10.2"
+  },
+  "bin": {
+    "extend": "./dist/cli.js"
+  },
+  "dependencies": {
+    "@triflarejs/libconsole": "^1.1.0",
+    "@triflarejs/libproduct": "^1.0.0",
+    "eslint-scope": "^9.1.3",
+    "espree": "^11.2.0",
+    "globals": "^17.15.0",
+    "yaml": "^2.9.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

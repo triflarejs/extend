@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/triflarejs/libproduct/latest/product.schema.json
+
+# Identity
+id: 'triflare-extend'
+name: 'Triflare Extend'
+command: 'extend'
+tagline: 'Make your ideas real with powerful extensions.'
+description: 'Build, test, and ship TurboWarp extensions.'
+author: 'Triflare'
+homepage: 'https://github.com/triflarejs/extend'
+license: 'Apache-2.0'
+
+# Theme colors read by libproduct and passed to libconsole branding
+theme:
+  accent: '#FFA448'
+  accentSecondary: '#E67E22'
+
+# Extend custom sections read with getProductSection()
+marketplace:
+  apiUrl: 'https://marketplace.sdisk.us/api/v1'
+  webUrl: 'https://marketplace.sdisk.us'
+  clientName: 'Triflare Extend'
+  configDirectory: 'triflare'
+  maxSourceBytes: 1048576
+  publishTimeoutMs: 120000
+
+defaults:
+  configFilename: 'extend.yml'
+  outputDirectory: 'dist'
+  devPort: 8000
+  tertiaryColor: '#D46C10'
