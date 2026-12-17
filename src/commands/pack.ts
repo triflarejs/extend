@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
@@ -86,25 +86,14 @@ export function packCommand(product: ExtendProduct): Command {
         return 1;
       }
 
-      let entries: ArchiveEntry[];
-      try {
-        entries = [...files.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([name, file]) => ({
-            name,
-            data: readFileSync(file.path),
-            mtime: file.mtime,
-            ...(file.executable ? { executable: true } : {}),
-          }));
-      } catch (error) {
-        spinner.fail('Pack failed.');
-        ctx.diagnostic({
-          severity: 'error',
-          code: 'E_PACK_READ',
-          message: `We couldn't read your project files: ${error instanceof Error ? error.message : String(error)}`,
-        });
-        return 1;
-      }
+      const entries: ArchiveEntry[] = [...files.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([name, file]) => ({
+          name,
+          data: file.data,
+          mtime: file.mtime,
+          ...(file.executable ? { executable: true } : {}),
+        }));
 
       if (dryRun) {
         let archiveBytes: number;

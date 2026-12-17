@@ -155,6 +155,12 @@ export interface Credentials {
   expiresAt?: string | null;
 }
 
+export interface PendingRevocation {
+  apiUrl: string;
+  token: string;
+  kind: 'session' | 'token';
+}
+
 export interface Manifest {
   id: string;
   name: string;

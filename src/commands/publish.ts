@@ -16,7 +16,7 @@ import { riskyPatternWarnings } from '../risky-patterns.ts';
 import { createTarGzip } from '../tar.ts';
 import { validateProject } from '../validate.ts';
 import { configFlag, remoteFlags } from './flags.ts';
-import type { ArchiveEntry, ExtendProduct } from '../types.ts';
+import type { ArchiveEntry, ExtendProduct, Manifest, Project } from '../types.ts';
 
 const RETRY_DELAY_MS = 1000;
 
@@ -41,13 +41,13 @@ async function checkLocally<F, A>(
   product: ExtendProduct,
   configPath: string,
   ctx: CommandContext<F, A>,
-): Promise<boolean> {
+): Promise<Project | null> {
   const result = await validateProject(configPath);
   reportIssues(ctx, 'warning', 'W_VALIDATE', result.warningIssues);
   if (!result.ok || !result.project) {
     ctx.log.error("We couldn't publish this project yet:");
     reportIssues(ctx, 'error', 'E_VALIDATE', result.errorIssues);
-    return false;
+    return null;
   }
   let compiled: string;
   try {
@@ -61,7 +61,7 @@ async function checkLocally<F, A>(
       ...(item.location && { location: item.location }),
       ...(item.source !== undefined && { source: item.source }),
     });
-    return false;
+    return null;
   }
   reportIssues(
     ctx,
@@ -69,6 +69,21 @@ async function checkLocally<F, A>(
     'W_RISKY',
     riskyPatternWarnings(compiled).map((message) => issue(message)),
   );
+  return result.project;
+}
+
+function sameFileSnapshot(left: Map<string, PackedFile>, right: Map<string, PackedFile>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [name, file] of left) {
+    const other = right.get(name);
+    if (
+      !other ||
+      !file.data.equals(other.data) ||
+      Boolean(file.executable) !== Boolean(other.executable)
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -115,7 +130,7 @@ function archiveEntries<F, A>(
   const configName = relative(root, configPath).split(sep).join('/');
   let packageJson: { data: Buffer; mtime: Date } | null = null;
   for (const [name, file] of files) {
-    let data: Buffer = readFileSync(file.path);
+    let data: Buffer = file.data;
     if (name === configName) data = archivedConfigVersion(data, version);
     if (name === 'package.json') {
       packageJson = { data, mtime: file.mtime };
@@ -209,13 +224,17 @@ export function publishCommand(product: ExtendProduct): Command {
         manifestConfig = { ...config, version: next };
       }
 
-      const { errors, manifest } = manifestFromProject(manifestConfig);
-      if (errors.length > 0 || !manifest) {
-        ctx.log.error("We can't publish this project yet. Here's what we noticed:");
-        for (const message of errors) {
-          ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_MANIFEST', message });
+      let manifest: Manifest;
+      {
+        const checked = manifestFromProject(manifestConfig);
+        if (checked.errors.length > 0 || !checked.manifest) {
+          ctx.log.error("We can't publish this project yet. Here's what we noticed:");
+          for (const message of checked.errors) {
+            ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_MANIFEST', message });
+          }
+          return 1;
         }
-        return 1;
+        manifest = checked.manifest;
       }
 
       let context: RemoteContext | null = null;
@@ -228,17 +247,84 @@ export function publishCommand(product: ExtendProduct): Command {
         }
       }
 
-      if (!(await checkLocally(product, configPath, ctx))) return 1;
-
       const root = projectRoot(configPath);
-      const { files, errors: fileErrors } = collectFiles(root, publishTargets(config, settings, root, configPath));
-      if (fileErrors.length > 0) {
+      const targets = publishTargets(config, settings, root, configPath);
+      const beforeResult = collectFiles(root, targets);
+      if (beforeResult.errors.length > 0) {
         ctx.log.error("We couldn't put your project together. Here's what we noticed:");
-        for (const message of fileErrors) {
+        for (const message of beforeResult.errors) {
           ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_FILES', message });
         }
         return 1;
       }
+
+      const project = await checkLocally(product, configPath, ctx);
+      if (!project) return 1;
+
+      let latestConfigText: string;
+      try {
+        latestConfigText = readProjectConfigText(configPath).text;
+      } catch (error) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_PUBLISH_CHANGED',
+          message: `We couldn't check your config again after validating it: ${errorMessage(error)}`,
+        });
+        return 1;
+      }
+      if (latestConfigText !== configSnapshot) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_PUBLISH_CHANGED',
+          message: 'Your config file changed while we were checking the project, so nothing was uploaded. Run publish again.',
+        });
+        return 1;
+      }
+
+      const afterResult = collectFiles(root, targets);
+      if (afterResult.errors.length > 0) {
+        ctx.log.error("We couldn't put your project together. Here's what we noticed:");
+        for (const message of afterResult.errors) {
+          ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_FILES', message });
+        }
+        return 1;
+      }
+      if (!sameFileSnapshot(beforeResult.files, afterResult.files)) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_PUBLISH_CHANGED',
+          message: 'Your project files changed while we were checking them, so nothing was uploaded. Run publish again.',
+        });
+        return 1;
+      }
+      const files = afterResult.files;
+
+      const validatedConfig = project.config;
+      if (ctx.flags.bump) {
+        const next = typeof validatedConfig.version === 'string' ? bumpVersion(validatedConfig.version, ctx.flags.bump) : null;
+        if (!next) {
+          ctx.diagnostic({
+            severity: 'error',
+            code: 'E_PUBLISH_BUMP',
+            message: 'Set "version" to a SemVer version such as 1.2.0 before using --bump.',
+          });
+          return 1;
+        }
+        bumpedFrom = validatedConfig.version as string;
+        manifestConfig = { ...validatedConfig, version: next };
+      } else {
+        bumpedFrom = null;
+        manifestConfig = validatedConfig;
+      }
+      const validatedManifest = manifestFromProject(manifestConfig);
+      if (validatedManifest.errors.length > 0 || !validatedManifest.manifest) {
+        ctx.log.error("We can't publish this project yet. Here's what we noticed:");
+        for (const message of validatedManifest.errors) {
+          ctx.diagnostic({ severity: 'error', code: 'E_PUBLISH_MANIFEST', message });
+        }
+        return 1;
+      }
+      manifest = validatedManifest.manifest;
 
       let tarball: Buffer;
       try {

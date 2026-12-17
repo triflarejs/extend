@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ProjectConfig } from './types.ts';
 
@@ -22,6 +22,7 @@ export interface PackTarget {
 
 export interface PackedFile {
   path: string;
+  data: Buffer;
   mtime: Date;
   executable?: boolean;
 }
@@ -183,16 +184,62 @@ export function collectFiles(
     }
 
     if (!stats.isFile()) return;
-    if (
-      actual === actualArchive ||
-      (archiveStats && stats.dev === archiveStats.dev && stats.ino === archiveStats.ino)
-    ) {
-      outputCollision = true;
+    let descriptor: number;
+    try {
+      descriptor = openSync(path, 'r');
+    } catch (error) {
+      errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
       return;
     }
-    const name = relPath.split(sep).join('/');
-    if (!files.has(name)) {
-      files.set(name, { path: actual, mtime: stats.mtime, executable: (stats.mode & 0o111) !== 0 });
+    try {
+      const opened = fstatSync(descriptor);
+      if (!opened.isFile()) return;
+      let currentActual: string;
+      try {
+        currentActual = realpathSync(path);
+      } catch (error) {
+        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+        return;
+      }
+      if (!inside(realRoot, currentActual)) {
+        errors.push(`We can't pack ${display(path)} because it points outside ${display(root)}.`);
+        return;
+      }
+      let currentStats;
+      try {
+        currentStats = statSync(currentActual);
+      } catch (error) {
+        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+        return;
+      }
+      if (currentStats.dev !== opened.dev || currentStats.ino !== opened.ino) {
+        errors.push(`We couldn't read ${display(path)} because it changed while packing.`);
+        return;
+      }
+      if (
+        currentActual === actualArchive ||
+        (archiveStats && opened.dev === archiveStats.dev && opened.ino === archiveStats.ino)
+      ) {
+        outputCollision = true;
+        return;
+      }
+      const name = relPath.split(sep).join('/');
+      if (files.has(name)) return;
+      let data: Buffer;
+      try {
+        data = readFileSync(descriptor);
+      } catch (error) {
+        errors.push(`We couldn't read ${display(path)}: ${message(error)}`);
+        return;
+      }
+      files.set(name, {
+        path: currentActual,
+        data,
+        mtime: opened.mtime,
+        executable: (opened.mode & 0o111) !== 0,
+      });
+    } finally {
+      closeSync(descriptor);
     }
   };
 

@@ -246,10 +246,10 @@ export function devCommand(product: ExtendProduct): Command {
       let shuttingDown = false;
       let activeChild: ChildProcess | null = null;
       let activeRebuild: Promise<void> | null = null;
-      const queuedPaths = new Set<string>();
+      const queuedFileDigests = new Map<string, string>();
       const queuedNonFilePaths = new Set<string>();
       const timerPaths = new Set<string>();
-      const hasQueuedChanges = (): boolean => queuedPaths.size > 0 || queuedNonFilePaths.size > 0;
+      const hasQueuedChanges = (): boolean => queuedFileDigests.size > 0 || queuedNonFilePaths.size > 0;
       const settlesAsChange = (path: string): boolean => {
         const current = fileDigest(path);
         if (current !== null) return digests?.get(path) !== current;
@@ -266,11 +266,20 @@ export function devCommand(product: ExtendProduct): Command {
         }
         return false;
       };
+      const settlesQueuedFile = (path: string, observed: string): boolean => {
+        const current = fileDigest(path);
+        if (current !== observed) return true;
+        return digests?.get(path) !== observed;
+      };
       const takeQueuedChange = (): string | undefined => {
-        const candidates = [...queuedPaths, ...queuedNonFilePaths];
-        queuedPaths.clear();
+        const fileCandidates = [...queuedFileDigests.entries()];
+        const nonFileCandidates = [...queuedNonFilePaths];
+        queuedFileDigests.clear();
         queuedNonFilePaths.clear();
-        for (const path of candidates) {
+        for (const [path, observed] of fileCandidates) {
+          if (settlesQueuedFile(path, observed)) return path;
+        }
+        for (const path of nonFileCandidates) {
           if (settlesAsChange(path)) return path;
         }
         return undefined;
@@ -278,11 +287,11 @@ export function devCommand(product: ExtendProduct): Command {
 
       const compileInProcess = async (): Promise<boolean> => {
         const before = snapshotDigests(root, skipDirectory, skipFile);
+        digests = before;
         const result = await buildProduct(product, configPath, out, {
           json: ctx.mode === 'json',
           onHook: (phase, command) => ctx.log.step(`Running the ${phase} build hook: ${command}`),
         });
-        digests = before;
         if (!result.ok || !result.output) {
           ctx.log.error("We found a few things to fix. Here's what we noticed:");
           reportIssues(ctx, 'error', 'E_DEV_BUILD', result.errorIssues);
@@ -307,6 +316,7 @@ export function devCommand(product: ExtendProduct): Command {
           return false;
         }
         const before = snapshotDigests(root, skipDirectory, skipFile);
+        digests = before;
         const result = await (async () => {
           let child: ChildProcess | null = null;
           try {
@@ -318,7 +328,6 @@ export function devCommand(product: ExtendProduct): Command {
             if (activeChild === child) activeChild = null;
           }
         })();
-        digests = before;
         if (!result.ok) {
           ctx.log.error(
             "We hit a problem while building. Here's what we found:",
@@ -352,11 +361,13 @@ export function devCommand(product: ExtendProduct): Command {
           await compile();
         } finally {
           building = false;
-          if (!shuttingDown && hasQueuedChanges()) {
-            const changedPath = takeQueuedChange();
+          if (!shuttingDown) {
+            const changedPath = hasQueuedChanges() ? takeQueuedChange() : undefined;
             if (changedPath !== undefined) {
               pending ??= relative(process.cwd(), changedPath);
               scheduleRebuild();
+            } else {
+              pending = null;
             }
           }
         }
@@ -366,9 +377,13 @@ export function devCommand(product: ExtendProduct): Command {
         if (shuttingDown) return;
         const digest = fileDigest(path);
         if (building) {
-          if (digest === null) queuedNonFilePaths.add(path);
-          else queuedPaths.add(path);
-          pending ??= relative(process.cwd(), path);
+          if (digest === null) {
+            queuedNonFilePaths.add(path);
+            pending ??= relative(process.cwd(), path);
+          } else if (digests?.get(path) !== digest) {
+            queuedFileDigests.set(path, digest);
+            pending ??= relative(process.cwd(), path);
+          }
           return;
         }
         if (digest !== null && digests?.get(path) === digest) return;
@@ -406,6 +421,7 @@ export function devCommand(product: ExtendProduct): Command {
         const changedPath = takeQueuedChange();
         if (changedPath !== undefined) queuedChanged = changedPath;
       }
+      if (queuedChanged === null) pending = null;
 
       let server: DevServer;
       try {

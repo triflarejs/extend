@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Credentials, ExtendProduct } from './types.ts';
+import type { Credentials, ExtendProduct, PendingRevocation } from './types.ts';
 
 const LOCK_RETRY_MS = 10;
 const LOCK_TIMEOUT_MS = 5000;
@@ -26,6 +26,28 @@ function message(error: unknown): string {
 
 function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
+}
+
+function parseLockOwner(content: string): { pid: number } | null {
+  const match = /^(\d+):/.exec(content.trim());
+  if (!match) return null;
+  const pid = Number(match[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { pid } : null;
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) === 'EPERM';
+  }
+}
+
+function isStaleLock(content: string, mtimeMs: number): boolean {
+  const owner = parseLockOwner(content);
+  if (owner) return !processIsAlive(owner.pid);
+  return Date.now() - mtimeMs > STALE_LOCK_MS;
 }
 
 function restoreClaimedLock(source: string, lockPath: string): void {
@@ -115,9 +137,25 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+function writeJsonAtomic(path: string, value: unknown): void {
+  const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(tempPath, 0o600);
+    renameSync(tempPath, path);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
+}
+
 export function credentialsPath(product: ExtendProduct): string {
   const base = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
   return join(base, product.marketplace.configDirectory, 'credentials.json');
+}
+
+export function pendingRevocationsPath(product: ExtendProduct): string {
+  return `${credentialsPath(product)}.revocations.json`;
 }
 
 export function withCredentialsLock<T>(product: ExtendProduct, action: () => T): T {
@@ -128,36 +166,32 @@ export function withCredentialsLock<T>(product: ExtendProduct, action: () => T):
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let contention: unknown = null;
   for (;;) {
-    let descriptor: number;
+    const candidatePath = `${lockPath}.${process.pid}-${randomUUID()}.candidate`;
+    let acquired = false;
     try {
-      descriptor = openSync(lockPath, 'wx', 0o600);
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') throw error;
-      contention = error;
-      descriptor = -1;
-    }
-    if (descriptor !== -1) {
+      writeFileSync(candidatePath, owner, { encoding: 'utf8', mode: 0o600 });
       try {
-        writeFileSync(descriptor, owner, 'utf8');
+        linkSync(candidatePath, lockPath);
+        acquired = true;
       } catch (error) {
-        closeSync(descriptor);
-        rmSync(lockPath, { force: true });
-        throw error;
+        if (errorCode(error) !== 'EEXIST') throw error;
+        contention = error;
       }
-      closeSync(descriptor);
-      break;
+    } finally {
+      rmSync(candidatePath, { force: true });
     }
+    if (acquired) break;
     try {
       const lockDescriptor = openSync(lockPath, 'r');
+      let staleContent: string | null = null;
       try {
         const stats = fstatSync(lockDescriptor);
-        if (Date.now() - stats.mtimeMs > STALE_LOCK_MS) {
-          const staleContent = readFileSync(lockDescriptor, 'utf8');
-          recoverStaleLock(lockPath, staleContent);
-        }
+        const content = readFileSync(lockDescriptor, 'utf8');
+        if (isStaleLock(content, stats.mtimeMs)) staleContent = content;
       } finally {
         closeSync(lockDescriptor);
       }
+      if (staleContent !== null) recoverStaleLock(lockPath, staleContent);
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') throw error;
     }
@@ -200,15 +234,7 @@ export function writeCredentials(product: ExtendProduct, credentials: Credential
   const path = credentialsPath(product);
   return withCredentialsLock(product, () => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      writeFileSync(tempPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-      chmodSync(tempPath, 0o600);
-      renameSync(tempPath, path);
-    } catch (error) {
-      rmSync(tempPath, { force: true });
-      throw error;
-    }
+    writeJsonAtomic(path, credentials);
     return path;
   });
 }
@@ -232,4 +258,72 @@ export function clearCredentialsIfUnchanged(product: ExtendProduct, expected: Cr
     clearCredentials(product);
     return 'removed';
   });
+}
+
+function isPendingRevocation(value: unknown): value is PendingRevocation {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.apiUrl === 'string' &&
+    typeof record.token === 'string' &&
+    (record.kind === 'session' || record.kind === 'token')
+  );
+}
+
+export function readPendingRevocations(product: ExtendProduct): PendingRevocation[] {
+  const path = pendingRevocationsPath(product);
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return [];
+    throw new Error(`We couldn't read pending sign-out records at ${path}: ${message(error)}`, {
+      cause: error,
+    });
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`The pending sign-out records at ${path} aren't valid JSON: ${message(error)}`, {
+      cause: error,
+    });
+  }
+  if (!Array.isArray(parsed) || parsed.some((entry) => !isPendingRevocation(entry))) {
+    throw new Error(`The pending sign-out records at ${path} have an invalid format.`);
+  }
+  return parsed as PendingRevocation[];
+}
+
+export function updatePendingRevocations(
+  product: ExtendProduct,
+  mutate: (current: PendingRevocation[]) => PendingRevocation[],
+): PendingRevocation[] {
+  return withCredentialsLock(product, () => {
+    const path = pendingRevocationsPath(product);
+    const next = mutate(readPendingRevocations(product));
+    if (next.length === 0) {
+      rmSync(path, { force: true });
+      return next;
+    }
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    try {
+      writeJsonAtomic(path, next);
+    } catch (error) {
+      throw new Error(`We couldn't save the pending sign-out records at ${path}: ${message(error)}`, {
+        cause: error,
+      });
+    }
+    return next;
+  });
+}
+
+function sameRevocation(left: PendingRevocation, right: PendingRevocation): boolean {
+  return left.apiUrl === right.apiUrl && left.token === right.token;
+}
+
+export function recordPendingRevocation(product: ExtendProduct, revocation: PendingRevocation): void {
+  updatePendingRevocations(product, (current) =>
+    current.some((entry) => sameRevocation(entry, revocation)) ? current : [...current, revocation],
+  );
 }

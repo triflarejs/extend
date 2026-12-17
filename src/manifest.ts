@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { EXTENSION_ID_PATTERN } from './validate.ts';
 import type { Manifest, ProjectConfig } from './types.ts';
@@ -54,7 +55,16 @@ export function writeConfigVersion(configPath: string, next: string): void {
   const text = readFileSync(configPath, 'utf8');
   const document = parseDocument(text);
   document.set('version', next);
-  writeFileSync(configPath, document.toString(), 'utf8');
+  const mode = statSync(configPath).mode & 0o777;
+  const tempPath = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tempPath, document.toString(), { encoding: 'utf8', mode });
+    chmodSync(tempPath, mode);
+    renameSync(tempPath, configPath);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
 }
 
 export function manifestFromProject(config: ProjectConfig): {

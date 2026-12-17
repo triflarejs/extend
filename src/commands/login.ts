@@ -2,7 +2,7 @@ import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, isValidToken, resolveApiUrl, savedCredentials, MarketplaceError } from '../api.ts';
 import { isValidNamespace } from '../remote.ts';
-import { writeCredentials } from '../credentials.ts';
+import { recordPendingRevocation, writeCredentials } from '../credentials.ts';
 import { remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
 
@@ -117,14 +117,40 @@ export function loginCommand(product: ExtendProduct): Command {
             });
             return 1;
           }
-          const path = writeCredentials(product, {
-            apiUrl,
-            token,
-            kind: 'session',
-            namespace,
-            issuedAt: new Date().toISOString(),
-            expiresAt,
-          });
+          let path: string;
+          try {
+            path = writeCredentials(product, {
+              apiUrl,
+              token,
+              kind: 'session',
+              namespace,
+              issuedAt: new Date().toISOString(),
+              expiresAt,
+            });
+          } catch (saveError) {
+            let cleanup: string;
+            try {
+              await apiRequest(apiUrl, '/sessions/current', { method: 'DELETE', token });
+              cleanup = 'The new sign-in was ended on the server.';
+            } catch (revokeError) {
+              if (revokeError instanceof MarketplaceError && revokeError.status === 401) {
+                cleanup = 'The new sign-in was already ended on the server.';
+              } else {
+                try {
+                  recordPendingRevocation(product, { apiUrl, token, kind: 'session' });
+                  cleanup = "We couldn't end the new sign-in on the server, so this machine saved it for a later 'extend logout' retry.";
+                } catch (pendingError) {
+                  cleanup = `We couldn't end the new sign-in on the server, and we couldn't save a retry record: ${errorMessage(pendingError)}`;
+                }
+              }
+            }
+            ctx.diagnostic({
+              severity: 'error',
+              code: 'E_LOGIN_SAVE',
+              message: `We signed in as @${namespace}, but we couldn't save your sign-in: ${errorMessage(saveError)} ${cleanup}`,
+            });
+            return 1;
+          }
           ctx.log.ok(`Signed in as @${namespace} (${product.name}).`);
           ctx.log.info(`Your sign-in is saved at ${path}.`);
           return 0;
