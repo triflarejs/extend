@@ -1,3 +1,9 @@
+## [1.0.1](https://github.com/triflarejs/extend/compare/v1.0.0...v1.0.1) (2026-12-22)
+
+### Bug Fixes
+
+* support both extend.yml and extend.yaml ([e78557b](https://github.com/triflarejs/extend/commit/e78557b607e4e6da5d50d344a56d690615fc35c3e9a953ec20d9be5fa210174a))
+
 ## [1.0.1-beta.1](https://github.com/triflarejs/extend/compare/v1.0.0...v1.0.1-beta.1) (2026-12-22)
 
 ### Bug Fixes
