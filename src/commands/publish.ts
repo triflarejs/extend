@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseDocument } from 'yaml';
 import { defineCommand } from '@triflarejs/libconsole';
@@ -10,7 +10,7 @@ import { compileExtension } from '../compile.ts';
 import { readCredentials } from '../credentials.ts';
 import { BUMP_KINDS, bumpVersion, manifestFromProject, writeConfigVersion } from '../manifest.ts';
 import { issue, issueFromError, reportIssues } from '../issues.ts';
-import { parseProjectConfig, readProjectConfigText } from '../project.ts';
+import { parseProjectConfig, readProjectConfigText, resolveConfigPath } from '../project.ts';
 import { collectFiles, projectRoot, publishTargets, readPackSettings, type PackedFile } from '../project-files.ts';
 import { remoteContext, type RemoteContext } from '../remote.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
@@ -20,6 +20,9 @@ import { configFlag, remoteFlags } from './flags.ts';
 import type { ArchiveEntry, ExtendProduct, Project } from '../types.ts';
 
 const RETRY_DELAY_MS = 1000;
+// The marketplace reads the project config as extend.yaml, whatever name the
+// local project uses. Publish names the uploaded config entry this way.
+const PUBLISHED_CONFIG_FILENAME = 'extend.yaml';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -127,13 +130,22 @@ function archiveEntries<F, A>(
   const configName = relative(root, configPath).split(sep).join('/');
   let packageJson: { data: Buffer; mtime: Date } | null = null;
   for (const [name, file] of files) {
-    let data: Buffer = file.data;
-    if (name === configName) data = archivedConfigVersion(data, version);
+    if (name === configName) continue;
+    if (name === PUBLISHED_CONFIG_FILENAME) continue;
     if (name === 'package.json') {
-      packageJson = { data, mtime: file.mtime };
+      packageJson = { data: file.data, mtime: file.mtime };
       continue;
     }
-    entries.push({ name, data, mtime: file.mtime, ...(file.executable ? { executable: true } : {}) });
+    entries.push({ name, data: file.data, mtime: file.mtime, ...(file.executable ? { executable: true } : {}) });
+  }
+  const configFile = files.get(configName);
+  if (configFile) {
+    entries.push({
+      name: PUBLISHED_CONFIG_FILENAME,
+      data: archivedConfigVersion(configFile.data, version),
+      mtime: configFile.mtime,
+      ...(configFile.executable ? { executable: true } : {}),
+    });
   }
   const data = packageJson ? archivedPackageJson(packageJson.data, ctx) : Buffer.from('{\n  "type": "module"\n}\n');
   entries.push({ name: 'package.json', data, mtime: packageJson?.mtime ?? new Date() });
@@ -189,9 +201,19 @@ export function publishCommand(product: ExtendProduct): Command {
       ...remoteFlags(),
       'dry-run': { type: 'boolean', description: 'Check everything and upload nothing' },
       bump: { type: 'string', choices: BUMP_KINDS, description: 'Bump the version before publishing' },
+      tag: { type: 'string', description: 'Dist-tag to point at this version, such as "beta"' },
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
+      const tag = typeof ctx.flags.tag === 'string' ? ctx.flags.tag : null;
+      if (tag !== null && (tag === 'latest' || !/^[a-zA-Z0-9-]{1,30}$/.test(tag))) {
+        ctx.diagnostic({
+          severity: 'error',
+          code: 'E_PUBLISH_TAG',
+          message: '--tag must be 1-30 letters, digits, or hyphens; "latest" is reserved.',
+        });
+        return 1;
+      }
       let config;
       let settings;
       let configSnapshot: string;
@@ -341,9 +363,11 @@ export function publishCommand(product: ExtendProduct): Command {
       }
       const manifest = validatedManifest.manifest;
 
+      let entries: ArchiveEntry[];
       let tarball: Buffer;
       try {
-        tarball = createTarGzip(archiveEntries(files, ctx, root, configPath, manifest.version));
+        entries = archiveEntries(files, ctx, root, configPath, manifest.version);
+        tarball = createTarGzip(entries);
       } catch (error) {
         ctx.diagnostic({
           severity: 'error',
@@ -366,7 +390,10 @@ export function publishCommand(product: ExtendProduct): Command {
       if (ctx.flags['dry-run']) {
         const prefix = ctx.flags.namespace ?? storedNamespace(product);
         const bumpNote = bumpedFrom ? ` (bumped from ${bumpedFrom})` : '';
-        const fileNames = [...files.keys()].sort();
+        const dryRunConfigName = relative(root, configPath).split(sep).join('/');
+        const fileNames = [...files.keys()]
+          .map((name) => (name === dryRunConfigName ? PUBLISHED_CONFIG_FILENAME : name))
+          .sort();
         ctx.log.info(`Files to publish (${fileNames.length}):\n${fileNames.map((name) => `  ${name}`).join('\n')}`, {
           meta: { files: fileNames },
         });
@@ -395,7 +422,10 @@ export function publishCommand(product: ExtendProduct): Command {
       let response: ApiResponse<PublishResponse> | undefined;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          response = await apiRequest<PublishResponse>(apiUrl, `${extensionPath(namespace, manifest.id)}/versions`, {
+          const uploadPath = `${extensionPath(namespace, manifest.id)}/versions${
+            tag ? `?tag=${encodeURIComponent(tag)}` : ''
+          }`;
+          response = await apiRequest<PublishResponse>(apiUrl, uploadPath, {
             method: 'POST',
             token,
             body: tarball,
@@ -439,6 +469,7 @@ export function publishCommand(product: ExtendProduct): Command {
         version,
         status,
         warnings: (body?.warnings ?? []).length,
+        ...(tag ? { tag } : {}),
       };
       let versionFailed = false;
       if (bumpedFrom) {
@@ -499,6 +530,13 @@ export function publishCommand(product: ExtendProduct): Command {
         if (ctx.flags.token) {
           ctx.log.info('  Set TRIFLARE_TOKEN to the token you used with --token before running it.');
         }
+      }
+      if (tag) {
+        ctx.log.info(
+          status === 'pending'
+            ? `The tag "${tag}" is set when this version is approved.`
+            : `The tag "${tag}" points at ${version}.`,
+        );
       }
       for (const warning of body?.warnings ?? []) {
         ctx.diagnostic({

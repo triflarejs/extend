@@ -1,8 +1,7 @@
-import { resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest } from '../api.ts';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfig, resolveConfigPath } from '../project.ts';
 import { extensionIdFrom, remoteContext } from '../remote.ts';
 import { logLayoutWidth } from '../layout.ts';
 import { configFlag, remoteFlags } from './flags.ts';
@@ -50,7 +49,7 @@ export function versionsCommand(product: ExtendProduct): Command {
       },
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       let config;
       try {
         config = readProjectConfig(configPath);

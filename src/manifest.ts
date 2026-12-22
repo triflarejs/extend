@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
+import { marketplaceMetadataIssues } from './metadata.ts';
 import { EXTENSION_ID_PATTERN } from './validate.ts';
 import type { Manifest, ProjectConfig } from './types.ts';
 
@@ -101,6 +102,9 @@ export function manifestFromProject(config: ProjectConfig): {
       errors.push(`"extension.${color}" must be a color such as "#E8590C".`);
     }
   }
+  for (const issue of marketplaceMetadataIssues(config)) {
+    errors.push(issue.message);
+  }
 
   if (errors.length > 0) return { errors, manifest: null };
   const configName = typeof config.name === 'string' ? config.name : undefined;
@@ -114,6 +118,11 @@ export function manifestFromProject(config: ProjectConfig): {
       license: config.license ?? 'MIT',
       description: config.description ?? '',
       author: config.author ?? null,
+      category: typeof config.category === 'string' ? config.category : null,
+      tags: Array.isArray(config.tags) ? (config.tags as string[]) : [],
+      targets: Array.isArray(config.targets) ? (config.targets as string[]) : [],
+      changelog: typeof config.changelog === 'string' ? config.changelog : '',
+      publicSource: config.publicSource === true,
     },
   };
 }

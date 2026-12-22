@@ -395,6 +395,67 @@ test('validate accepts the basic fixture', async () => {
   expect(result.errors.length).toBe(0);
 });
 
+test('validate accepts marketplace metadata and keeps it out of compiled code', async () => {
+  const yml = `name: "meta-probe"
+version: "1.0.0"
+license: "MIT"
+changelog: "Adds one block."
+category: "game"
+tags: ["metatag"]
+targets: ["turbowarp"]
+entryPoint: "src/index.js"
+extension:
+  id: "metaprobe"
+  name: "Meta Probe"
+  className: "MetaProbeExtension"
+blocks:
+  - opcode: hello
+    blockType: command
+    text: "hello"
+`;
+  const index = 'export const blocks = { hello() {} };\n';
+  const result = await validateTempProject(yml, index);
+  expect(result.ok).toBe(true);
+  expect(result.warnings.some((warning) => warning.includes('targets is missing'))).toBe(false);
+
+  const dir = mkdtempSync(join(tmpdir(), 'twext-meta-'));
+  try {
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'extend.yml'), yml, 'utf8');
+    writeFileSync(join(dir, 'src', 'index.js'), index, 'utf8');
+    const project = await loadProject(join(dir, 'extend.yml'));
+    const code = compileExtension(project, await loadExtendProduct());
+    expect(code).not.toContain('metatag');
+    expect(code).not.toContain('"game"');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validate warns when targets is missing and rejects invalid metadata', async () => {
+  const base = `name: "meta-probe"
+version: "1.0.0"
+license: "MIT"
+entryPoint: "src/index.js"
+extension:
+  id: "metaprobe"
+  name: "Meta Probe"
+  className: "MetaProbeExtension"
+blocks:
+  - opcode: hello
+    blockType: command
+    text: "hello"
+`;
+  const index = 'export const blocks = { hello() {} };\n';
+  const missing = await validateTempProject(base, index);
+  expect(missing.ok).toBe(true);
+  expect(missing.warnings.some((warning) => warning.includes('targets is missing'))).toBe(true);
+
+  const invalid = await validateTempProject(base.replace('license: "MIT"', 'license: "MIT"\ntags: ["Bad Tag"]'), index);
+  expect(invalid.ok).toBe(false);
+  expect(invalid.errors.some((error) => error.includes('"tags"'))).toBe(true);
+});
+
 test('validate rejects missing handlers and unknown types', async () => {
   const result = await validateProject(join(fixture('broken'), 'extend.yml'));
   expect(result.ok).toBe(false);
