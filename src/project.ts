@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, dirname, extname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { LocatedError } from './issues.ts';
@@ -29,6 +29,22 @@ export function readProjectConfigText(configPath: string): { text: string; confi
 
 export function readProjectConfig(configPath: string): ProjectConfig {
   return readProjectConfigText(configPath).config;
+}
+
+// Find the config file a command should use. When the requested path does not
+// exist, try the same name with .yml and .yaml swapped, so projects can use
+// either extension everywhere (the marketplace builds with extend.yaml).
+export function resolveConfigPath(product: ExtendProduct, flag: string | null | undefined): string {
+  const requested = resolve(flag ?? product.defaults.configFilename);
+  if (existsSync(requested)) return requested;
+  const extension = extname(requested);
+  const alternateExtension =
+    extension.toLowerCase() === '.yml' ? '.yaml' : extension.toLowerCase() === '.yaml' ? '.yml' : null;
+  if (alternateExtension) {
+    const alternate = `${requested.slice(0, -extension.length)}${alternateExtension}`;
+    if (existsSync(alternate)) return alternate;
+  }
+  return requested;
 }
 
 export function resolveOutputPath(

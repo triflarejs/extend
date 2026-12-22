@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { defineCommand } from '@triflarejs/libconsole';
 import { reportIssues } from '../issues.ts';
 import type { Command } from '@triflarejs/libconsole';
-import { readProjectConfig, resolveOutputPath } from '../project.ts';
+import { readProjectConfig, resolveConfigPath, resolveOutputPath } from '../project.ts';
 import { buildProduct } from './build.ts';
 import { configFlag, outFlag } from './flags.ts';
 import { startDevServer, type DevServer } from '../dev-server.ts';
@@ -189,7 +189,7 @@ export function devCommand(product: ExtendProduct): Command {
       },
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       const root = dirname(configPath);
       let config: ProjectConfig;
       try {

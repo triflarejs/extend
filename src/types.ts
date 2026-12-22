@@ -80,6 +80,11 @@ export interface ProjectConfig {
   description?: string;
   author?: string;
   license?: string;
+  category?: unknown;
+  tags?: unknown;
+  targets?: unknown;
+  changelog?: unknown;
+  publicSource?: unknown;
   entryPoint?: string;
   outputPath?: string;
   packaging?: unknown;
@@ -168,6 +173,11 @@ export interface Manifest {
   license: string;
   description: string;
   author: string | null;
+  category: string | null;
+  tags: string[];
+  targets: string[];
+  changelog: string;
+  publicSource: boolean;
 }
 
 export interface MarketplaceProblem {

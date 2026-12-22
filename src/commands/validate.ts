@@ -1,8 +1,8 @@
-import { resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { compileExtension } from '../compile.ts';
 import { issue, reportError, reportIssues } from '../issues.ts';
+import { resolveConfigPath } from '../project.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
 import { validateProject } from '../validate.ts';
 import { configFlag } from './flags.ts';
@@ -19,7 +19,7 @@ export function validateCommand(product: ExtendProduct): Command {
     run: async (ctx) => {
       const started = Date.now();
       const strict = ctx.flags.strict ?? false;
-      const result = await validateProject(resolve(ctx.flags.config));
+      const result = await validateProject(resolveConfigPath(product, ctx.flags.config));
       reportIssues(ctx, 'warning', 'W_VALIDATE', result.warningIssues);
       if (!result.ok || !result.project) {
         ctx.log.error("We found a few things to fix. Here's what we noticed:");

@@ -14,6 +14,7 @@ import {
   resolveSetup,
 } from './compile.ts';
 import { issueFromError, issue as makeIssue } from './issues.ts';
+import { marketplaceMetadataIssues } from './metadata.ts';
 import { createSourceIndex, locateFunction, type SourceIndex, type SourceMatch } from './locate-source.ts';
 import { loadProject } from './project.ts';
 import { RUNTIME_GLOBALS, handlerFreeVariables, programFreeVariables, topLevelDeclarations } from './free-vars.ts';
@@ -425,6 +426,12 @@ export async function validateProject(configPath: string): Promise<ValidationRes
       }
     }
     validateMenus(issues, menuNames, ext.menus, hasMethod, methodNames());
+  }
+  for (const issue of marketplaceMetadataIssues(config)) {
+    issues.error(issue.message, [...issue.path]);
+  }
+  if (config.targets === undefined) {
+    issues.warning('targets is missing; the marketplace lists this extension for all editors', ['targets']);
   }
 
   if (!Array.isArray(config.blocks) || config.blocks.length === 0) {
