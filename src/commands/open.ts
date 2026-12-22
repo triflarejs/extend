@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { resolveApiUrl, savedCredentials, tokenFor } from '../api.ts';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfig, resolveConfigPath } from '../project.ts';
 import { extensionIdFrom, isValidNamespace, whoami } from '../remote.ts';
 import { configFlag, remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
@@ -78,7 +77,7 @@ export function openCommand(product: ExtendProduct): Command {
       print: { type: 'boolean', description: 'Print the link without opening a browser' },
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       let config;
       try {
         config = readProjectConfig(configPath);

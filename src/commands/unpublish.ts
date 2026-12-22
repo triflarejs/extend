@@ -1,8 +1,7 @@
-import { resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest } from '../api.ts';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfig, resolveConfigPath } from '../project.ts';
 import { extensionIdFrom, remoteContext } from '../remote.ts';
 import { configFlag, remoteFlags } from './flags.ts';
 import type { ExtendProduct } from '../types.ts';
@@ -23,7 +22,7 @@ export function unpublishCommand(product: ExtendProduct): Command {
       ...remoteFlags(),
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       const version = ctx.args.version;
       let config;
       try {

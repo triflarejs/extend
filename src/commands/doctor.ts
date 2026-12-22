@@ -1,11 +1,10 @@
-import { resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
 import { apiRequest, extensionPath, MarketplaceError } from '../api.ts';
 import { compileExtension } from '../compile.ts';
 import { issue, reportError, reportIssues } from '../issues.ts';
 import { manifestFromProject } from '../manifest.ts';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfig, resolveConfigPath } from '../project.ts';
 import { collectFiles, projectRoot, publishTargets, readPackSettings } from '../project-files.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
 import { extensionIdFrom, remoteContext } from '../remote.ts';
@@ -40,7 +39,7 @@ export function doctorCommand(product: ExtendProduct): Command {
       ...remoteFlags(),
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       const started = Date.now();
       const rows: CheckRow[] = [];
       let config;

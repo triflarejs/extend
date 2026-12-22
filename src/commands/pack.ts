@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { defineCommand } from '@triflarejs/libconsole';
 import type { Command } from '@triflarejs/libconsole';
-import { readProjectConfig } from '../project.ts';
+import { readProjectConfig, resolveConfigPath } from '../project.ts';
 import { collectFiles, display, packTargets, readPackSettings } from '../project-files.ts';
 import { createTarGzip } from '../tar.ts';
 import { formatBytes } from '../format.ts';
@@ -30,7 +30,7 @@ export function packCommand(product: ExtendProduct): Command {
       'dry-run': { type: 'boolean', description: 'List files and size without writing an archive' },
     },
     run: (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       const outOverride = ctx.flags.out === undefined ? null : resolve(ctx.flags.out);
       const overwrite = ctx.flags.overwrite ?? false;
       const dryRun = ctx.flags['dry-run'] ?? false;

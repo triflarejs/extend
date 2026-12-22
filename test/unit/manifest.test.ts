@@ -63,6 +63,50 @@ test('fields with the wrong type are named', () => {
   expect(text).toMatch(/color1/);
 });
 
+test('marketplace metadata is checked and carried into the manifest', () => {
+  const { errors, manifest } = manifestFromProject({
+    ...base,
+    category: 'utility',
+    tags: ['blocks', 'math'],
+    targets: ['turbowarp', 'penguinmod'],
+    changelog: 'Adds two blocks.',
+  });
+  expect(errors).toEqual([]);
+  expect(manifest?.category).toBe('utility');
+  expect(manifest?.tags).toEqual(['blocks', 'math']);
+  expect(manifest?.targets).toEqual(['turbowarp', 'penguinmod']);
+  expect(manifest?.changelog).toBe('Adds two blocks.');
+});
+
+test('omitted marketplace metadata falls back to no category, no tags, all editors, and no changelog', () => {
+  const { errors, manifest } = manifestFromProject(base);
+  expect(errors).toEqual([]);
+  expect(manifest?.category).toBe(null);
+  expect(manifest?.tags).toEqual([]);
+  expect(manifest?.targets).toEqual([]);
+  expect(manifest?.changelog).toBe('');
+});
+
+test('invalid category, tags, targets, and changelog are named', () => {
+  const cases: Array<[Record<string, unknown>, RegExp]> = [
+    [{ category: 'games' }, /"category"/],
+    [{ tags: ['Blocks'] }, /"tags"/],
+    [{ tags: Array.from({ length: 9 }, (_, i) => `t${i}`) }, /"tags"/],
+    [{ tags: ['a', 'a'] }, /"tags"/],
+    [{ tags: 'blocks' }, /"tags"/],
+    [{ targets: ['turbowarp', 'unknown'] }, /"targets"/],
+    [{ targets: [] }, /"targets"/],
+    [{ targets: ['turbowarp', 'turbowarp'] }, /"targets"/],
+    [{ changelog: 5 }, /"changelog"/],
+    [{ changelog: 'a'.repeat(4001) }, /"changelog"/],
+  ];
+  for (const [patch, pattern] of cases) {
+    const { errors, manifest } = manifestFromProject({ ...base, ...patch });
+    expect(manifest).toBe(null);
+    expect(errors.join('\n')).toMatch(pattern);
+  }
+});
+
 test('bumpVersion bumps release and pre-release versions', () => {
   expect(bumpVersion('1.2.3', 'patch')).toBe('1.2.4');
   expect(bumpVersion('1.2.3', 'minor')).toBe('1.3.0');

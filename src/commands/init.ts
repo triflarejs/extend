@@ -19,6 +19,9 @@ license: "MIT"
 entryPoint: "src/index.js"
 outputPath: "dist/extension.js"
 
+targets: ["turbowarp", "penguinmod", "mistwarp"]
+publicSource: false
+
 extension:
   id: "myextension"
   name: "My Extension"

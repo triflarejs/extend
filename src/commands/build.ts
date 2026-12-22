@@ -6,7 +6,7 @@ import { compileExtension } from '../compile.ts';
 import { issue, issueFromError } from '../issues.ts';
 import { riskyPatternWarnings } from '../risky-patterns.ts';
 import { validateProject } from '../validate.ts';
-import { readProjectConfig, resolveOutputPath } from '../project.ts';
+import { readProjectConfig, resolveConfigPath, resolveOutputPath } from '../project.ts';
 import { readBuildHooks, runBuildHook } from '../build-hooks.ts';
 import { loadConfigLocations, type ConfigLocations } from '../yaml-locations.ts';
 import { configFlag, outFlag } from './flags.ts';
@@ -187,7 +187,7 @@ export function buildCommand(product: ExtendProduct): Command {
       out: outFlag,
     },
     run: async (ctx) => {
-      const configPath = resolve(ctx.flags.config);
+      const configPath = resolveConfigPath(product, ctx.flags.config);
       const outOverride = ctx.flags.out === undefined ? null : resolve(ctx.flags.out);
       const started = Date.now();
       const spinner = ctx.spinner({ text: 'Building your extension...' });

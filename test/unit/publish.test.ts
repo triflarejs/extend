@@ -118,6 +118,49 @@ for (const values of [
   });
 }
 
+test('publish --tag sends the tag with the upload', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'extend-publish-'));
+  try {
+    cpSync(fileURLToPath(new URL('../fixtures/basic', import.meta.url)), dir, { recursive: true });
+    const config = join(dir, 'extend.yml');
+    const urls: string[] = [];
+    rs.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      urls.push(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
+      if (options?.method === 'POST') {
+        return Promise.resolve(Response.json({ status: 'published', version: '1.0.0' }));
+      }
+      return Promise.resolve(Response.json({ namespace: 'demo' }));
+    });
+    const result = await runPublish([
+      '--config',
+      config,
+      '--api',
+      'https://example.com/v1',
+      '--token',
+      'secret',
+      '--namespace',
+      'demo',
+      '--tag',
+      'beta',
+    ]);
+    expect(result.code).toBe(0);
+    expect(urls.some((url) => url.endsWith('/versions?tag=beta'))).toBe(true);
+    expect(result.output).toContain('The tag "beta" points at 1.0.0.');
+  } finally {
+    rs.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish --tag rejects a reserved or malformed tag before uploading', async () => {
+  const config = fileURLToPath(new URL('../fixtures/basic/extend.yml', import.meta.url));
+  for (const tag of ['latest', 'not valid', '']) {
+    const result = await runPublish(['--config', config, '--tag', tag]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('--tag must be 1-30 letters, digits, or hyphens');
+  }
+});
+
 test('publish --bump dry-run reports the next version and leaves the config alone', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'extend-publish-'));
   try {

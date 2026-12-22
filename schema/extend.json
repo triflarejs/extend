@@ -27,6 +27,35 @@
       "type": "string",
       "description": "SPDX license identifier. Defaults to MIT."
     },
+    "changelog": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "Changes in this release, shown on the marketplace version list."
+    },
+    "publicSource": {
+      "type": "boolean",
+      "description": "Show this release's source files on the marketplace. Defaults to false."
+    },
+    "category": {
+      "type": "string",
+      "enum": ["blocks", "ui", "input", "audio", "graphics", "data", "network", "utility", "game", "other"],
+      "description": "Marketplace category. Optional; omitted extensions show under no category."
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" },
+      "description": "Marketplace tags, 1-24 lower-case letters, digits, or hyphens."
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["turbowarp", "penguinmod", "mistwarp"] },
+      "description": "Editors the extension works in. Omit to list it for all three."
+    },
     "entryPoint": {
       "type": "string",
       "description": "Path to the entryPoint module. It must export a `blocks` map and may export `setup` and `methods`."
